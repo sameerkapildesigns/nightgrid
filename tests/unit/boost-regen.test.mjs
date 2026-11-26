@@ -8,8 +8,10 @@ import assert from 'node:assert/strict';
 import { createSim } from '../../src/core/sim.js';
 import { SIM_DT } from '../../src/core/clock.js';
 import { decodeFrame, encodeFrame } from '../../src/net/protocol.js';
+import { NITRO } from '../../src/core/nitro.js';
 
-const RATE = 0.10, DELAY = 0.75, sec = s => Math.round(s / SIM_DT);
+// R6 TEST: passive regen is NITRO.PASSIVE (0.04/s; R5 0.10) and a released burn runs on for NITRO.REFIRE_GRACE.
+const RATE = NITRO.PASSIVE, DELAY = 0.75, GRACE = NITRO.REFIRE_GRACE, sec = s => Math.round(s / SIM_DT);
 function solo({ ghost = false, seats = 1 } = {}) {
   const sim = createSim({ seed: 7 }); sim.setTrack('velocity');
   sim.addSeats(Array.from({ length: seats }, (_, k) => ({ id: 'p' + k, kind: 'human', name: 'P' + k })), 'p0');
@@ -28,7 +30,8 @@ for (const ghost of [false, true]) test(`regen: released, no skill input, meter 
 test('regen waits BOOST_REGEN_DELAY after release, then fills at the gentle rate', () => {
   const sim = solo(), P = sim.racers[0]; sim.startRace();
   P.meter = 0.6; hold(sim, { boost: 1 }); run(sim, sec(2));   // boost used
-  const m0 = P.meter; hold(sim, {}); run(sim, sec(DELAY - 0.1));
+  hold(sim, {}); run(sim, sec(GRACE + 0.02));   // the burn tail (re-fire grace) still drains
+  const m0 = P.meter; run(sim, sec(DELAY - GRACE - 0.12));
   assert.ok(Math.abs(P.meter - m0) < 1e-9, `no regen inside the delay (${m0} -> ${P.meter})`);
   run(sim, sec(1.1));
   assert.ok(P.meter > m0 + RATE * 0.9 && P.meter < m0 + RATE * 1.1, `~${RATE}/s after the delay: ${(P.meter - m0).toFixed(4)}`);
@@ -67,8 +70,9 @@ test('MP: server-authoritative meter regens; client Predictor replays it with ~0
   const S = createSim({ seed: 9 }); S.setMode('assisted'); S.setTrack('velocity'); S.addSeats([{ id: 'p1', kind: 'human' }], null); S.ghost = true;
   for (const r of S.racers) r.wallLim = 1.2;
   const P = new Predictor({ seed: 9, map: 'velocity', mode: 'assisted', you: 'p1', step: 0, snap: JSON.parse(J(S.snapshot())) });
-  // 3 s boost (empties from 0.35), 1 s held empty, 6 s released, repeat; throttle on
-  const frameAt = n => { const t = (n * SIM_DT) % 10; return encodeFrame({ up: 1, boost: t < 4 ? 1 : 0, left: Math.sin(n / 90) > 0.7 ? 1 : 0 }); };
+  // R6 TEST: press, re-fire twice (short gaps < grace) to reach Tier 3 (15 %/s), empties from 0.35 inside 3 s,
+  // held empty to 4 s, 6 s released, repeat; throttle on. Exercises tier and perfect re-fires in prediction parity.
+  const frameAt = n => { const t = (n * SIM_DT) % 10, gap = (t > 0.4 && t < 0.5) || (t > 0.9 && t < 1.0) || (t > 2.0 && t < 2.1); return encodeFrame({ up: 1, boost: t < 4 && !gap ? 1 : 0, left: Math.sin(n / 90) > 0.7 ? 1 : 0 }); };
   let sN = 0, maxD = 0, minM = 1, regenSeen = false, lastM = 0; const frames = [];
   for (let n = 0; n < sec(30); n++) {
     frames.push(frameAt(n)); P.step(frames[n]);

@@ -77,21 +77,29 @@ function build(pieces, height, rollAt = null) {
 const pathRamps = (toPath, list) => list.map(r => { const lip = toPath(r.lip); return { lip, len: toPath(r.lip + r.len) - lip, vMin: r.vMin, pop: r.pop }; });
 const zonesOf = ramps => ramps.map(r => [r.lip - 60, r.lip + r.len + 120]);
  
-// ---- VELOCITY: high-speed open sky. Half A climbs to a 60 m deck, rolls over on a 300 m straight twist, runs two
-// inverted sweepers (R 300) on the flat deck, rolls back upright on a second 300 m twist and descends through a long
-// banked carousel. Half B is the same plan at ground level, upright, with a 30 m sky crest over its esses.
-// Peak roll rate pi*1.875/300 = 1.125 deg/m. No barrel roll, no loop. Every corner is flat-out at expert pace.
+// ---- VELOCITY (R6 TEST rework): two short, unmissable inversions instead of one 785 m inverted stretch.
+// Each half (identical plan): ground straight, banked climbing turn up to a 60 m deck, a 300 m half-twist onto the
+// deck ceiling, one short inverted sweeper (180 m, on-camber inverted), a 300 m half-twist back upright, an UPRIGHT deck
+// sweeper, a short deck straight that ends at a lip, and a long gently banked descending carousel that is also the
+// landing hill. So a lap is: climb, INVERSION A, upright turn, SKY DROP A, ground, climb, INVERSION B, upright turn,
+// SKY DROP B. Twist roll rate 1.125 deg/m (same as R5), never a full 360, never a vertical loop. Both drops are
+// authored ramps (airjump.js validates them). The client lays glow-strip telegraphs on every twist entry/exit.
+export const VELOCITY_R6 = Object.freeze({ HALF: 2730, TWIST: 300, TW_IN: [670, 970], TW_OUT: [1150, 1450], CLIMB: [60, 640], DROP: [1840, 2440], DECK: 60 });
 export function buildVelocityR5() {
   const P = (len, yaw = 0, bank = 0) => ({ len, yaw, bank, w: 14 });
-  const half = [P(300), P(450, 1.0, 0.3), P(300), P(270, 0.9, 0.22), P(270, -0.9, -0.22), P(300), { ...P(700, 0, 0.45), close: true }];
+  const half = [P(250), P(420, 1.0, 0.2), P(300), P(180, 0.9, 0.22), P(300), P(260, -0.7, -0.2), P(220), { ...P(800, 0, 0.16), close: true }];
   const pieces = closeHalves(half, (h, i) => (h === 0 ? (i < 2 ? 0 : 1) : 2));
-  const TW_IN = [750, 1050], TW_OUT = [1590, 1890];   // plan metres (pieces 3 and 6 of half A, both straight and flat)
-  const rollAt = s => PI * (smoother((s - TW_IN[0]) / (TW_IN[1] - TW_IN[0])) - smoother((s - TW_OUT[0]) / (TW_OUT[1] - TW_OUT[0])));
-  const height = s => 60 * (ramp(s, 80, 750, 0.15) - ramp(s, 1890, 2700, 0.15)) + 30 * (ramp(s, 3300, 3800, 0.2) - ramp(s, 4000, 4480, 0.2));
-  const { main } = build(pieces, height, rollAt);
-  return { main, branch: null, rampZones: [], ramps: [] };
+  const V = VELOCITY_R6, H = V.HALF;
+  const rollAt = s => { let r = 0; for (const o of [0, H]) r += PI * (smoother((s - o - V.TW_IN[0]) / V.TWIST) - smoother((s - o - V.TW_OUT[0]) / V.TWIST)); return r; };
+  const height = s => { let y = 0; for (const o of [0, H]) y += V.DECK * (ramp(s, o + V.CLIMB[0], o + V.CLIMB[1], 0.15) - ramp(s, o + V.DROP[0], o + V.DROP[1], 0.1)); return y; };
+  const { main, toPath } = build(pieces, height, rollAt);
+  const ramps = pathRamps(toPath, [
+    { lip: V.DROP[0], len: 470, vMin: 55, pop: 5 },          // SKY DROP A: big kicker off the deck
+    { lip: H + V.DROP[0], len: 470, vMin: 55, pop: 3.5 }     // SKY DROP B: lower, longer skim
+  ]);
+  return { main, branch: null, rampZones: zonesOf(ramps), ramps };
 }
- 
+ 
 // ---- CASINO: R4's slalom plan (two halves, high-roller split kept), rebuilt vertically: each half climbs through the
 // slalom to a short neon bench and drops off a lip down a long constant-grade landing hill (70 m and 75 m drops) onto
 // the carousel floor. Landing windows cover every launch speed up to 140 m/s (tests/unit/airjump.test.mjs).
@@ -102,7 +110,8 @@ export function buildCasinoR5() {
   const halfL = 2600;
   const height = s => 70 * (ramp(s, 280, 800, 0.1) - ramp(s, 840, 1400, 0.08)) + 75 * (ramp(s, 2660, 3400, 0.1) - ramp(s, 3430, 4000, 0.08));
   const { main: M, toPath } = build(pieces, height);
-  const ramps = pathRamps(toPath, [{ lip: 840, len: 440, vMin: 55, pop: 3 }, { lip: 3430, len: 470, vMin: 55, pop: 3 }]);
+  // R6 TEST: same geometry, different flight feel: a big high kicker (pop 4.2) and a low fast skim (pop 1.5).
+  const ramps = pathRamps(toPath, [{ lip: 840, len: 440, vMin: 50, pop: 4.2 }, { lip: 3430, len: 470, vMin: 55, pop: 1.5 }]);
   // High-roller skyway: same construction as R4, anchored on path indices of the same plan stations.
   const a = Math.round(toPath(halfL + 35) / M.ds), b = Math.round(toPath(halfL + 245) / M.ds), off = 24, dense = [];
   for (let i = a; i <= b; i++) { const u = (i - a) / (b - a), h = 14 * Math.sin(PI * u) ** 2; dense.push({ p: M.P[i].map((x, k) => x + off * M.R[i][k] + h * M.U[i][k]), U: M.U[i].slice(), sec: 2, w: 8, tag: 0 }); }
@@ -121,10 +130,10 @@ export function buildSummitR5() {
     - 60 * ramp(s, 3100, 3640, 0.08) - 60 * ramp(s, 3900, 4400, 0.08) - 60 * ramp(s, 4600, 5300, 0.06);
   const { main, toPath } = build(pieces, height);
   const ramps = pathRamps(toPath, [
-    { lip: 1700, len: 260, vMin: 55, pop: 2 },   // ridge air crest
-    { lip: 3100, len: 400, vMin: 55, pop: 2 },   // first drop
-    { lip: 3900, len: 420, vMin: 55, pop: 2 },   // second drop
-    { lip: 4600, len: 320, vMin: 55, pop: 2 }    // valley drop
+    { lip: 1700, len: 260, vMin: 50, pop: 4 },     // ridge air crest (R6 TEST: pop 2 -> 4, a real kicker)
+    { lip: 3100, len: 400, vMin: 55, pop: 3 },     // first drop (floaty)
+    { lip: 3900, len: 420, vMin: 55, pop: 1 },     // second drop (low skim)
+    { lip: 4600, len: 320, vMin: 55, pop: 2.5 }    // valley drop
   ]);
   return { main, branch: null, rampZones: zonesOf(ramps), ramps };
 }
@@ -136,8 +145,11 @@ export function buildShinraiR5() {
   const P = (len, yaw = 0, bank = 0) => ({ len, yaw, bank, w: 14 });
   const half = [P(200), P(100, 1.3, 0.14), P(140, -2.0, -0.14), P(115, 1.6, 0.14), P(120), P(95, -1.2, -0.14), P(170, 2.3, 0.16), P(90), P(110, 1.2, 0.14), P(110, -1.5, -0.14), { ...P(120, 0, 0.14), close: true }, P(150)];
   const pieces = closeHalves(half, (h, i) => h * 2 + (i < 5 ? 0 : 1));
-  const height = s => 10 * (ramp(s, 1700, 2100, 0.25) - ramp(s, 2500, 2900, 0.25));
-  const { main } = build(pieces, height);
-  return { main, branch: null, rampZones: [], ramps: [] };
+  // R6 TEST: one kicker on the only long straight (plan 1370-1720, across the half boundary): an 8 m rise to a lip, then
+  // the road falls 8 m away under the car before the original 10 m rise. Wide road, still no obstacles.
+  const height = s => 10 * (ramp(s, 1700, 2100, 0.25) - ramp(s, 2500, 2900, 0.25)) + 8 * (ramp(s, 1380, 1476, 0.45) - ramp(s, 1480, 1665, 0.18));
+  const { main, toPath } = build(pieces, height);
+  const ramps = pathRamps(toPath, [{ lip: 1478, len: 224, vMin: 50, pop: 5 }]);
+  return { main, branch: null, rampZones: zonesOf(ramps), ramps };
 }
  

@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import { buildTrackData, H0 } from '../../src/core/maps.js';
 import { AIR, buildRamps, rampProblems, tryLaunch, airStep, remainingAir, respawnS } from '../../src/core/airjump.js';
 import { createSim } from '../../src/core/sim.js';
- 
-const DT = 1 / 120, VMAX_TEST = 140;   // 140 m/s: above boost x strong catch-up x draft on every redesigned map
-const RAMP_MAPS = { casino: 2, summit: 4 };
+import { paceFor } from '../../src/core/pace.js';
+
+// R6 TEST: per-map envelope ceiling = the sim's absolute ceiling with strong catch-up (boost x 1.3 x 1.10, <= 140).
+const DT = 1 / 120, VMAX = key => Math.min(140, paceFor(key, 'expert').boost * 1.3 * 1.10);
+const RAMP_MAPS = { velocity: 2, casino: 2, summit: 4, drift: 1 };
  
 function racerAt(td, rp, v) {
   const M = td.MAIN;
@@ -21,7 +23,7 @@ function fly(td, rp, v, trick = 0) {
   return { launched, info, s: r.s, maxH, r };
 }
  
-test('authored ramps exist only on Casino and Summit and all pass the gates', () => {
+test('authored ramps exist on Velocity, Casino, Summit and Shinrai (none on Kage/Legacy) and all pass the gates', () => {
   for (const key of ['velocity', 'casino', 'summit', 'drift', 'technical', 'legacy']) {
     const td = buildTrackData(key, 0);
     const want = RAMP_MAPS[key] || 0;
@@ -34,7 +36,7 @@ test('authored ramps exist only on Casino and Summit and all pass the gates', ()
 test('every ramp lands inside its window from vMin to 140 m/s, bounded height and airtime, real air at speed', () => {
   for (const key of Object.keys(RAMP_MAPS)) {
     const td = buildTrackData(key, 0);
-    for (const rp of buildRamps(td)) for (let v = rp.vMin; v <= VMAX_TEST; v += 5) {
+    for (const rp of buildRamps(td)) for (let v = rp.vMin; v <= VMAX(key); v += 5) {
       const f = fly(td, rp, v);
       const tag = `${key} ramp ${rp.id} v=${v}`;
       assert.ok(f.launched, tag + ' launched');
@@ -51,7 +53,7 @@ test('every ramp lands inside its window from vMin to 140 m/s, bounded height an
 test('a started roll always completes before touchdown; at most two rolls', () => {
   for (const key of Object.keys(RAMP_MAPS)) {
     const td = buildTrackData(key, 0);
-    for (const rp of buildRamps(td)) for (let v = rp.vMin; v <= VMAX_TEST; v += 5) for (const dir of [-1, 1]) {
+    for (const rp of buildRamps(td)) for (let v = rp.vMin; v <= VMAX(key); v += 5) for (const dir of [-1, 0, 1]) {
       const f = fly(td, rp, v, dir);
       assert.ok(f.info, `${key} ${rp.id} v=${v} landed`);
       assert.equal(f.info.open, false, `${key} ramp ${rp.id} v=${v} dir=${dir}: roll left open at touchdown`);
@@ -82,7 +84,13 @@ test('launch gates: speed, grounded, forward crossing, reversed variants', () =>
   assert.deepEqual(buildRamps({ ...td, vr: 2, airRamps: undefined }), [], 'reversed: no directional ramps');
 });
  
-test('touch Brake plus steer starts an airborne roll without a new input bit',()=>{const td=buildTrackData('casino'),rp=buildRamps(td)[0],r=racerAt(td,rp,90);assert.ok(tryLaunch(r,td,[rp],90,H0));r.s+=90*DT;airStep(r,td,90,DT,{down:1,right:1},H0,true);assert.equal(r.tkDir,1);});
+test('touch Brake plus steer starts an airborne roll without a new input bit',()=>{const td=buildTrackData('casino'),rp=buildRamps(td)[0],r=racerAt(td,rp,90);assert.ok(tryLaunch(r,td,[rp],90,H0));r.s+=90*DT;airStep(r,td,90,DT,{down:1,right:1},H0,true);assert.equal(r.tkDir,1);assert.equal(r.tkS,0);});
+test('R6 TEST one-button trick: no steer = flat spin, steer picks barrel direction, held button needs a fresh press',()=>{const td=buildTrackData('casino'),rp=buildRamps(td)[0];
+ const a=racerAt(td,rp,90);tryLaunch(a,td,[rp],90,H0);a.s+=90*DT;airStep(a,td,90,DT,{drift:1},H0,true);assert.equal(a.tkDir,1);assert.equal(a.tkS,1,'no steer: flat spin');
+ const b=racerAt(td,rp,90);tryLaunch(b,td,[rp],90,H0);b.s+=90*DT;airStep(b,td,90,DT,{drift:1,left:1},H0,true);assert.equal(b.tkDir,-1);assert.equal(b.tkS,0,'steer: barrel roll');
+ const c=racerAt(td,rp,90);c.tkP=1;tryLaunch(c,td,[rp],90,H0);for(let k=0;k<30;k++){c.prevS=c.s;c.s+=90*DT;airStep(c,td,90,DT,{drift:1},H0,true);}assert.equal(c.tkDir,0,'button held through the lip: no trick');c.prevS=c.s;c.s+=90*DT;airStep(c,td,90,DT,{},H0,true);c.prevS=c.s;c.s+=90*DT;airStep(c,td,90,DT,{drift:1},H0,true);assert.equal(c.tkDir,1,'fresh press starts it');
+ const d=racerAt(td,rp,90);tryLaunch(d,td,[rp],90,H0);d.s+=90*DT;let paid=0;airStep(d,td,90,DT,{drift:1},H0,true,{cost:.1,pay:c=>{paid+=c;return false;}});assert.equal(d.tkDir,0,'cannot pay: no trick');assert.equal(paid,.1);
+});
 
 test('flight is deterministic', () => {
   const td = buildTrackData('summit', 0);
@@ -104,7 +112,7 @@ function runJump(sim, rp) {
   for (let k = 0; k < 1500; k++) { sim.step(DT); if (r.jump) launched = true; if (launched && !r.jump) break; }
   return launched;
 }
-test('one reward opportunity per ramp per lap; continuous airtime earn is gone', () => {
+test('one reward opportunity per ramp per lap; airtime earn is per jump and capped (R6 TEST), never on a repeat', () => {
   const sim = createSim({ seed: 11 }); sim.setTrack('casino'); sim.addRacers([]); sim.startRace();
   const earned = []; sim.events = { earn: (txt, col, amt) => earned.push([txt, amt]) };
   sim.input.up = 1;
@@ -113,8 +121,11 @@ test('one reward opportunity per ramp per lap; continuous airtime earn is gone',
   const rewards = () => earned.filter(e => /CLEAN|ROLL/.test(e[0])).length;
   assert.equal(rewards(), 1, 'clean landing rewarded once');
   assert.ok(!earned.some(e => e[0] === 'AIRTIME'), 'no continuous AIRTIME earn');
+  const air = () => earned.filter(e => e[0] === 'AIR').reduce((a, e) => a + e[1], 0), air1 = air();
+  assert.ok(air1 > 0 && air1 <= 0.16 + 1e-9, 'capped per-jump air earn ' + air1);
   assert.ok(runJump(sim, rp), 'second jump same lap');
   assert.equal(rewards(), 1, 'same ramp, same lap: no second reward');
+  assert.equal(air(), air1, 'same ramp, same lap: no second air earn');
 });
  
 test('mid-air snapshot restores and continues bit-identically', () => {

@@ -40,7 +40,9 @@ import { createTilt } from '../core/tilt.js';
 import { buildShelter, shelterTop } from '../core/shelter.js';
 import { buildClearance, groundHeightAt, worstClearance, GROUND_Y } from '../core/terrain.js';
 import { bodyLean, cameraLean } from './lean.js';
-import { migrateMotion, cameraMotion, raceFov, cameraShake } from './comfort.js';
+import { migrateMotion, cameraMotion, raceFov, cameraShake, speedFov, speedLines, chaseRig, nitroLevel } from './comfort.js';
+import { NITRO, powerTier, unpackNitro } from '../core/nitro.js';
+import { buildSpeedDressing } from './env/speed-dressing.js';
 import { CARS, CAR_KEYS, SHORT, PAINTS, RIVAL_LIV, RIVAL_ORDER, raceCarKeys, isRaceReady } from '../core/roster.js';
 import { MODEL_URLS } from './model-urls.js';
 import { buildProcShip, shipStats } from './proc-ships.js';
@@ -175,6 +177,7 @@ sky.renderOrder = -10; sky.frustumCulled = false;
 scene.add(sky);
 // M8-ENV HOOK H3: per-map theme (fog/background colour, sky dome, hemi/moon tint, rain tint). Fog DENSITY unchanged.
 let THEME = themeFor('velocity');
+let SPEED_DRESS = null;   // R6 TEST speed dressing group (env/speed-dressing.js)
 function applyTheme(key) {
   THEME = themeFor(key, variantMask);
   FOGC.copy(THEME.fog); scene.fog.color.copy(THEME.fog); scene.background.copy(THEME.fog);
@@ -723,6 +726,7 @@ function buildCity() {
   };
   mk(signsV, SIGN_V, true); mk(signsH, SIGN_H, false);
   buildCircuitLandmarks(ENVCTX,WORLD);
+  SPEED_DRESS=buildSpeedDressing({THEME,MAIN,TD},WORLD);   // R6 TEST: arch gates, inversion telegraphs, ramp chevrons (visual only)
   buildSkyline(ENVCTX, WORLD, ENVANN);   // M8-ENV HOOK H7: themed crowns / landmarks / harbour kit
   const GT = THEME.ground;   // M8-ENV HOOK H8: themed ground (grid colours, base colour, gloss)
   const gtex = canvasTex(256, 256, g => { g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256); g.fillStyle = GT.grid1; g.fillRect(0, 0, 256, 2); g.fillRect(0, 0, 2, 256); g.fillStyle = GT.grid2; g.fillRect(0, 128, 256, 1); g.fillRect(128, 0, 1, 256); });
@@ -1215,7 +1219,7 @@ function buildRainShelter() {   // per map, after planDecks(); texel centres = c
 }
 const fxc = $('fx'), fxg = fxc.getContext('2d');
 const lines = []; for (let i = 0; i < 80; i++) lines.push({ a: Math.random() * Math.PI * 2, r: Math.random(), l: 0.1 + Math.random() * 0.25, s: 0.6 + Math.random() });
-function drawSpeedLines(intensity, draft, dt) {
+function drawSpeedLines(intensity, draft, dt, clear = 0.35, hue = 0) {   // R6 TEST: clear centre radius + nitro hue
   const W = fxc.width, H = fxc.height; fxg.clearRect(0, 0, W, H);
   if (intensity < 0.02 && draft < 0.02) return;
   const cx = W / 2, cy = H * 0.46, D = Math.hypot(W, H) * 0.5;
@@ -1223,10 +1227,10 @@ function drawSpeedLines(intensity, draft, dt) {
   const tot = Math.max(intensity, draft);
   for (const l of lines) {
     l.r += dt * l.s * (1.4 + tot * 2.2); if (l.r > 1) { l.r = 0.3 + Math.random() * 0.2; l.a = Math.random() * Math.PI * 2; }
-    const r0 = D * (0.35 + l.r * 0.65), r1 = r0 + D * l.l * tot;
+    const r0 = D * (clear + l.r * (1 - clear)), r1 = r0 + D * l.l * tot;
     const ca = Math.cos(l.a), sa = Math.sin(l.a);
     const dr = draft > intensity;
-    fxg.strokeStyle = dr ? `rgba(80,240,255,${0.45 * draft * l.r})` : `rgba(255,220,200,${0.35 * intensity * l.r})`; fxg.lineWidth = 1 + l.s;
+    fxg.strokeStyle = dr ? `rgba(80,240,255,${0.45 * draft * l.r})` : hue === 2 ? `rgba(225,175,255,${0.42 * intensity * l.r})` : hue === 1 ? `rgba(255,190,120,${0.38 * intensity * l.r})` : `rgba(255,220,200,${0.35 * intensity * l.r})`; fxg.lineWidth = 1 + l.s;
     fxg.beginPath(); fxg.moveTo(cx + ca * r0, cy + sa * r0); fxg.lineTo(cx + ca * r1, cy + sa * r1); fxg.stroke();
   }
 }
@@ -1278,7 +1282,8 @@ const AU = {
     const eng = engineGains(s01, thr, boost, !!SETTINGS.engineIdle);   // R2: idle floor opt-in (audio-mix.js)
     this.eg.gain.setTargetAtTime(eng.body*voice.body, t, 0.1);
     this.wg.gain.setTargetAtTime(eng.whine*voice.air, t, 0.1);
-    this.windG.gain.setTargetAtTime(s01 * s01 * 0.22 + boost * 0.16, t, 0.1); this.wf.frequency.setTargetAtTime(500 + s01 * 1400, t, 0.1);
+    // R6 TEST: wind follows velocity with an extra high-speed whoosh above ~85 % of top pace
+    this.windG.gain.setTargetAtTime(s01 * s01 * 0.22 + boost * 0.16 + Math.max(0, s01 - 0.85) * 0.55, t, 0.1); this.wf.frequency.setTargetAtTime(500 + s01 * 1400 + Math.max(0, s01 - 0.85) * 2200, t, 0.1);
     this.driftG.gain.setTargetAtTime(drift * 0.1, t, 0.04);
     this.slipG.gain.setTargetAtTime(slip * 0.16, t, 0.1);
   },
@@ -1296,6 +1301,22 @@ const AU = {
     const og = c.createGain(); this.env(og, t, 0.01, 0.55, 0.7); o.connect(og); og.connect(this.master); o.start(t); o.stop(t + 0.8);
   },
   zip() { const c = this.ctx; if (!c) return; this.noiseHit(c.currentTime, 'bandpass', 3500, 900, 0.32, 0.4, 4); },
+  // R6 TEST: nitro tier / perfect cue (rising sweep, brighter for higher tiers) and a short doppler pass cue
+  nitro(tier = 1, perfect = false) {
+    const c = this.ctx; if (!c) return; const t = c.currentTime, f0 = perfect ? 520 : 260 + tier * 90;
+    const o = c.createOscillator(); o.type = perfect ? 'triangle' : 'sawtooth'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * (perfect ? 3 : 2), t + 0.22);
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = perfect ? 5200 : 2600; const g = c.createGain(); this.env(g, t, 0.01, perfect ? 0.2 : 0.12, 0.3);
+    o.connect(f); f.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.4);
+    this.noiseHit(t, 'highpass', 1800, 6500, perfect ? 0.7 : 0.45, perfect ? 0.35 : 0.22);
+  },
+  pass(closing = 20, side = 1) {
+    const c = this.ctx; if (!c) return; const t = c.currentTime, k = clamp(closing / 40, 0.3, 1);
+    const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(180 + 120 * k, t); o.frequency.exponentialRampToValueAtTime(70 + 40 * k, t + 0.35);
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 700; f.Q.value = 1.4; const g = c.createGain(); this.env(g, t, 0.02, 0.1 * k, 0.32);
+    let out = g; if (c.createStereoPanner) { const pn = c.createStereoPanner(); pn.pan.value = clamp(side, -1, 1) * 0.6; g.connect(pn); out = pn; }
+    o.connect(f); f.connect(g); out.connect(this.master); o.start(t); o.stop(t + 0.45);
+    this.noiseHit(t, 'bandpass', 2600, 500, 0.35, 0.18 * k, 1.6);
+  },
   thud(x) {
     const c = this.ctx; if (!c) return; const t = c.currentTime; x = clamp(x, 0.1, 1);
     const o = c.createOscillator(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.22);
@@ -1895,7 +1916,24 @@ function onWallHit(vn, s, Rw) {
   const n = Math.min(40, vn * 1.5);
   for (let k = 0; k < n; k++) spark(p.x + Rw.x * s * 1.4, p.y + Rw.y * s * 1.4, p.z + Rw.z * s * 1.4, R(-6, 6) - Rw.x * s * R(2, 8), R(1, 8) - Rw.y * s * R(2, 8), R(-6, 6) - Rw.z * s * R(2, 8), k % 3 ? SPARK_HOT : SPARK_CY, R(0.3, 0.8));
 }
+// R6 TEST nitro / mini-turbo / slipstream presentation (own car; also used by the MP predictor events)
+const MT_COL = [null, new THREE.Color(0.35, 0.7, 1.6), new THREE.Color(1.6, 0.6, 0.12), new THREE.Color(1.1, 0.35, 1.6)];
+function nitroEvents(me) {
+  return {
+    nitro: (cue, tier, perfect) => {
+      if (cue === 'perfect') { flash('PERFECT NITRO', '#d9a6ff'); nitroGlow = 1; AU.nitro(3, true); CC.kick += 4; }
+      else if (cue === 'tier') { cpFlash(`NITRO ${tier}`); AU.nitro(tier); CC.kick += 1.5 + tier; nitroGlow = Math.max(nitroGlow, 0.25 * tier); }
+    },
+    miniTurbo: (cue, stage) => {
+      const p = me(); if (!p || !stage) return; const col = MT_COL[stage];
+      if (cue === 'stage') { AU.beep(600 + stage * 220, 0.06, 0.08); for (let k = 0; k < 10 + stage * 6; k++) spark(p.world.x, p.world.y + 0.3, p.world.z, R(-4, 4), R(0, 4), R(-4, 4), col, R(0.2, 0.45)); }
+      else { cpFlash(['', 'MINI TURBO', 'SUPER TURBO', 'ULTRA TURBO'][stage]); AU.whoosh(); CC.kick += 2 + stage; for (let k = 0; k < 24; k++) spark(p.world.x, p.world.y + 0.3, p.world.z, R(-6, 6), R(0, 6), R(-6, 6), col, R(0.25, 0.6)); }
+    },
+    slipCharged: () => { cpFlash('SLIPSTREAM CHARGED'); AU.beep(1320, 0.08, 0.08); }
+  };
+}
 sim.events = {
+  ...nitroEvents(() => player),
   weaponPickup: (r,kind) => {if(r===player){cpFlash(['','MISSILE ARMED','MINE ARMED','EMP ARMED'][kind]||'WEAPON ARMED');AU.chime();}},
   weaponEvent: e => {if(!['hit','blocked'].includes(e.result))return;if(e.victim===player.id)cpFlash(e.result==='blocked'?'SHIELD BLOCKED':e.kind===3?'EMP · BOOST LOCKED':e.kind===2?'MINE HIT':'MISSILE HIT');else if(e.owner===player.id&&e.result==='hit')cpFlash('HIT');},
   earn: (txt, col) => earnPopup(txt, col),
@@ -1932,6 +1970,8 @@ sim.events = {
 /* ---------- camera ---------- */
 const CC = { psi: 0, roll: 0, shake: 0, kick: 0, pos: new V3(), look: new V3(), up: new V3(0, 1, 0), h: 3 };
 let boostAmt = 0, hitFlash = 0, orbitA = 0, flyS = 0; const MB = { blur: 0 };
+let nitroAmt = 0, nitroGlow = 0; const LINES = { amt: 0, clear: 0.46, wake: 0 };   // R6 TEST speed feel
+const passSign = new Map(); let passCD = 0;
 const camFrom = new V3(), lookFrom = new V3(), _cp = new V3(), _cl = new V3(), camVel = new V3(), lastCam = new V3(), _cu = new V3();
 const _fc = mkF();
 function chaseTarget(dt, snap, outPos, outLook, outUp) {
@@ -1940,8 +1980,10 @@ function chaseTarget(dt, snap, outPos, outLook, outUp) {
   let psT = r.psi;
   if (r.speed > 8) { const vy = Math.atan2(-r.vd, r.va); const df = wrapA(vy - r.psi); if (Math.abs(df) < 1.2) psT = r.psi + df * 0.45; }
   psT *= motion.yaw;
-  if (snap) { CC.psi = psT; CC.h = 2.3; } else { CC.psi += wrapA(psT - CC.psi) * damp(5.5, dt); CC.h = lerp(CC.h, 2.15 + s01 * 0.3 - boostAmt * 0.3 * motion.boostHeight + Math.min(1.2,Math.max(0,r.h-H0)*motion.airHeight), damp(6, dt)); }
-  const dist = 7.2 + s01 * 1.4 + boostAmt * 1.5 * motion.boostDistance;
+  // R6 TEST chase rig (comfort.js chaseRig): lower, slightly closer, distance follows speed/nitro with a small lag.
+  const rig = chaseRig(s01, nitroAmt, SETTINGS.comfort);
+  if (snap) { CC.psi = psT; CC.h = rig.height; CC.dist = rig.dist; } else { CC.psi += wrapA(psT - CC.psi) * damp(5.5, dt); CC.h = lerp(CC.h, rig.height - boostAmt * 0.3 * motion.boostHeight + Math.min(1.2,Math.max(0,r.h-H0)*motion.airHeight), damp(6, dt)); CC.dist = lerp(CC.dist ?? rig.dist, rig.dist, damp(rig.lag, dt)); }
+  const dist = CC.dist;
   const sc = r.s - dist * Math.cos(CC.psi);
   let dc = r.d + dist * Math.sin(CC.psi);
   // Stay on the branch behind a just-merged player until the chase camera clears it.
@@ -1955,6 +1997,18 @@ function chaseTarget(dt, snap, outPos, outLook, outUp) {
   outPos.copy(f.P).addScaledVector(f.R, dc).addScaledVector(f.U, hc);
   outLook.copy(r.world).addScaledVector(r.F, 6).addScaledVector(r.Uw, 0.55);
   outUp.copy(f.U);
+}
+// R6 TEST: a short doppler cue when a rival passes (or is passed) within a car width or two.
+function passCue(dt) {
+  passCD = Math.max(0, passCD - dt);
+  if (state !== 'race' || !player || player.crashed > 0) return;
+  for (const r of racers) {
+    if (r === player || r.crashed > 0 || r.path !== player.path) { passSign.delete(r); continue; }
+    const gs = sim.relS(player, r);
+    if (Math.abs(gs) > 30 || Math.abs(r.d - player.d) > 7) { passSign.set(r, 0); continue; }
+    const sg = Math.sign(gs), prev = passSign.get(r) || 0; passSign.set(r, sg);
+    if (prev && sg && prev !== sg && passCD <= 0) { passCD = 0.3; AU.pass(Math.abs(player.speed - (r.speed || 0)) + 10, Math.sign(r.d - player.d) || 1); }
+  }
 }
 function flyTarget(dt, outPos, outLook, outUp) {
   flyS += dt * 26;
@@ -1974,6 +2028,12 @@ function applyCam(pos, look, up, dt, s01) {
 }
 
 /* ---------- visuals ---------- */
+// R6 TEST flame strength: own car from its nitro state, remote cars from the wire byte, offline bots Tier 2.
+function flameLevel(r) {
+  if (r === player && !MP.race) return { tier: powerTier(r), perfect: !!r.nPf, burst: r.lbT > 0 };
+  if (r.nx != null) { const u = unpackNitro(r.nx); return { tier: u.tier, perfect: u.perfect, burst: u.landBurst }; }
+  return r === player ? { tier: powerTier(r), perfect: !!r.nPf, burst: r.lbT > 0 } : { tier: r.boost ? 2 : 0, perfect: false, burst: false };
+}
 const _tp = new V3(), _fv = mkF(), _L = new V3(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _mb = new THREE.Matrix4(), _eb = new THREE.Euler();
 function updateVisual(r, dt) {
   const sh = r.ship;
@@ -1996,7 +2056,7 @@ function updateVisual(r, dt) {
   const rollT = bodyLean(r, car);
   const pitchT = ((r.autopilot ? 0 : -r.acc * 0.0022) + r.vh * 0.02) * (car ? 0.6 : 1);
   r.roll = lerp(r.roll, rollT, damp(8, dt)); r.pitch = lerp(r.pitch, pitchT, damp(8, dt));
-  _eb.set(r.pitch, 0, r.roll-(r.tk||0), 'YXZ'); _qb.setFromEuler(_eb);
+  if (r.tkS) _eb.set(r.pitch, -(r.tk||0), r.roll, 'YXZ'); else _eb.set(r.pitch, 0, r.roll-(r.tk||0), 'YXZ'); _qb.setFromEuler(_eb);   // R6 TEST flat spin vs barrel roll
   sh.root.quaternion.copy(_qa).multiply(_qb);
   sh.body.position.y = Math.sin(gameTime * 5.3 + r.phase) * (car ? 0.008 : 0.035);
   const st = r.steer, brk = (r === player && keys.down) ? 1 : 0;
@@ -2030,7 +2090,7 @@ function updateVisual(r, dt) {
     updateTrail(t, _tp, (r.boost ? 0.11 : 0.045 + 0.02 * r.thr) * esz);
   }
   if(!sh.boostFlames)attachBoostFlames(sh);
-  updateBoostFlames(sh,r.boost,sp,gameTime);
+  updateBoostFlames(sh,r.boost,sp,gameTime,flameLevel(r));
   emitExhaust(r, dt);
   updateShield(sh, r.shieldT > 0 && (r !== player || !MP.race || (mpPw() & PW_SHIELD)), gameTime,r.passT>0);   // own bubble in rooms: confirmed only
   const gy = sh.groundY != null ? sh.groundY : -0.5, hw = sh.halfW || 1.1;
@@ -2117,6 +2177,7 @@ function updateHUD(dt) {
   $('arcfg').setAttribute('stroke-dashoffset', String(100 - clamp(kmh / 460, 0, 1) * 100));
   $('boost').firstElementChild.style.width = (player.meter * 100).toFixed(1) + '%';
   $('boost').classList.toggle('on', player.boost); $('boost').classList.toggle('full', player.meter > 0.99);
+  { const bt = String(player.boost ? (player.nPf ? 'p' : powerTier(player)) : 0); if ($('boost').dataset.tier !== bt) $('boost').dataset.tier = bt; $('boost').classList.toggle('pz', player.nT > 0 && !player.nPf && player.meter <= NITRO.PERFECT_ZONE); }
   const dOn = player.draftT > 0.05 && !player.autopilot;
   $('draft').classList.toggle('on', dOn); $('dlbl').classList.toggle('on', dOn);
   $('draft').firstElementChild.style.width = (clamp(player.draftT / 1.5, 0, 1) * 100).toFixed(0) + '%';
@@ -2382,7 +2443,7 @@ function renderNow() {
   if (!g) cullGround(camera);
   renderer.info.reset();
   if (g) { fxPass.uniforms.uAmt.value = 0; fxPass.uniforms.uBlur.value = 0; }
-  bloom.strength = g ? 0.12 : 0.5; bloom.threshold = g ? 1.35 : 1.0; renderer.toneMappingExposure = g ? 0.9 : 1.0;
+  bloom.strength = g ? 0.12 : 0.5; bloom.threshold = g ? 1.35 : 1.0; renderer.toneMappingExposure = g ? 0.9 : 1.0 + (REDUCED ? 0.5 : 1) * nitroGlow * 0.16;   // R6 TEST Perfect Nitro brighten
   composer.render();
 }
 // dt: simulated seconds advanced this frame (already includes finish slow-mo);
@@ -2417,6 +2478,10 @@ function update(dt, dt0) {
   if (boosting && !prevBoost.v) { AU.whoosh(); CC.kick = 5; CC.shake += 0.12; }
   prevBoost.v = boosting;
   boostAmt = lerp(boostAmt, boosting ? 1 : 0, damp(boosting ? 6 : 2.5, dt));
+  const nl = boosting ? nitroLevel(powerTier(player), !!player.nPf, player.lbT > 0) : 0;
+  nitroAmt = lerp(nitroAmt, nl, damp(nl > nitroAmt ? 5 : 2.2, dt)); nitroGlow *= Math.exp(-dt * 2.5);
+  if (state === 'race' && !player.crashed && player.drift && player.mtS > 0 && Math.random() < 0.7) { const c = MT_COL[player.mtS], w = player.world; spark(w.x, w.y + 0.25, w.z, R(-2, 2), R(0, 2.5), R(-2, 2), c, R(0.12, 0.3)); }
+  passCue(dt);
   // camera
   let s01c = 0;
   if (state === 'title') { flyTarget(dt, _cp, _cl, _cu); CC.pos.lerp(_cp, damp(3, dt)); CC.look.lerp(_cl, damp(3, dt)); CC.up.lerp(_cu, damp(2, dt)).normalize(); CC.roll = 0; }
@@ -2439,7 +2504,7 @@ function update(dt, dt0) {
   }
   if(rearViewHeld&&state==='race'&&!paused&&!(player.crashed>0)){const f=frameAt(player.path,player.s,_fc);CC.pos.copy(player.world).addScaledVector(f.T,8).addScaledVector(f.U,2.6);CC.look.copy(player.world).addScaledVector(f.T,-18).addScaledVector(f.U,.6);CC.up.copy(f.U);CC.roll=0;}
   CC.kick = lerp(CC.kick, 0, damp(3, dt));
-  const fovT = state === 'title' ? 62 : state === 'intro' ? 50 : (state === 'finished' && FIN.on && FIN.t < 3.4) ? 44 : raceFov(s01c, boostAmt, CC.kick, player.tow, SETTINGS.comfort);
+  const fovT = state === 'title' ? 62 : state === 'intro' ? 50 : (state === 'finished' && FIN.on && FIN.t < 3.4) ? 44 : speedFov(s01c, nitroAmt, { comfort: SETTINGS.comfort, kick: CC.kick, tow: player.tow });
   camera.fov = lerp(camera.fov, fovT, damp(4, dt)); camera.updateProjectionMatrix();
   applyCam(CC.pos, CC.look, CC.up, dt, s01c);
   CC.shake *= Math.exp(-dt * 5);
@@ -2458,10 +2523,14 @@ function update(dt, dt0) {
   fxPass.uniforms.uTime.value = gameTime;
   fxPass.uniforms.uAmt.value = (bk > 0 ? Math.max(0, vms - 100) * 0.00009 * bk : 0) + hitFlash * 0.02;   // tiny CA only at very high speed
   fxPass.uniforms.uHit.value = hitFlash;
-  fxPass.uniforms.uBlur.value = bk * (sstep(45, 120, vms) * 0.045 + boostAmt * 0.034 + tw * 0.01);
+  fxPass.uniforms.uBlur.value = bk * (sstep(45, 120, vms) * 0.045 + boostAmt * 0.034 + tw * 0.01) + (REDUCED ? 0 : nitroGlow * 0.012);   // R6 TEST: slight edge blur on Perfect
   MB.blur = fxPass.uniforms.uBlur.value;
-  fxPass.uniforms.uTint.value.setRGB(0.0, 0.05 * tw, 0.07 * tw).addScalar(boostAmt * 0.02);
-  drawSpeedLines(state === 'race' && SETTINGS.blur > 0 ? clamp(boostAmt * 0.55 + Math.max(0, s01 - 0.85) * 1.2, 0, 1) * (SETTINGS.blur === 2 ? 1 : 0.7) : 0, state === 'race' ? clamp(player.draftT / 1.5, 0, 1) * 0.8 : 0, dt);
+  fxPass.uniforms.uTint.value.setRGB(0.04 * nitroGlow, 0.05 * tw, 0.07 * tw + 0.05 * nitroGlow).addScalar(boostAmt * 0.02);
+  // R6 TEST: edge speed lines scale with speed and nitro under Comfort too (reduced, clear centre); wake lines after 1 s in a slipstream
+  const SLx = speedLines(s01, nitroAmt, { comfort: SETTINGS.comfort, reduced: REDUCED, blur: SETTINGS.blur });
+  LINES.amt = state === 'race' ? SLx.amt : 0; LINES.clear = SLx.clear;
+  LINES.wake = state === 'race' && !REDUCED ? (player.towH > 0 ? 0.9 : clamp((player.draftT - NITRO.SLIP_WAKE) / (NITRO.SLIP_FULL - NITRO.SLIP_WAKE), 0, 1) * 0.8) : 0;
+  drawSpeedLines(LINES.amt, LINES.wake, dt, LINES.clear, player.nPf ? 2 : powerTier(player) >= 3 ? 1 : 0);
   chevTex.offset.x -= dt * 1.6;
   adT += dt; if (adT > 0.05) { adT = 0; for (let k = 0; k < 3; k++) drawAd(k, gameTime + k * 1.7); }
   for (const f of flickerMats) { const v = Math.sin(gameTime * 23 + f.seed) * Math.sin(gameTime * 7.3 + f.seed * 2); f.mat.color.setScalar((v > 0.82 ? 0.25 : 2.3)*musicGlow); }
@@ -2470,7 +2539,7 @@ function update(dt, dt0) {
   for (let k = 0; k < trafficLanes.length; k++) { const l = trafficLanes[k]; const s = mod(gameTime * l.sp + l.ph, 2400) - 1200; setInst(traffic, k, l.ox + l.dx * s + l.dz * l.off, l.y, l.oz + l.dz * s - l.dx * l.off, 0.9, 0.5, 5, Math.atan2(l.dx, l.dz)); }
   traffic.instanceMatrix.needsUpdate = true;
   if (state === 'title') { updateGarage(dt); AU.engine(0, 0, 0, 0, 0); }
-  else AU.engine(Math.min(player.speed / 92, 1.3), player.thr, boostAmt, player.drift && player.speed > 20 && !player.autopilot ? 1 : (player.scrape ? 0.7 : 0), tw);
+  else AU.engine(Math.min(player.speed / 92, 1.3), player.thr, boostAmt * (1 + 0.6 * nitroAmt), player.drift && player.speed > 20 && !player.autopilot ? 1 : (player.scrape ? 0.7 : 0), tw);
   updateHUD(dt);
 }
 
@@ -2745,6 +2814,7 @@ const MPC = resolveMpConfig({ mode: import.meta.env.MODE, apiBase: import.meta.e
 const mpApi = path => MPC.http + '/' + path;
 const mpWsBase = () => MPC.ws;
 const mpSimEvents = {
+  ...nitroEvents(() => player),
   weaponEvent:e=>sim.events.weaponEvent(e),
   earn: (t, c) => earnPopup(t, c), cp: cpFlash, sfx: (name, ...a) => { if (typeof AU[name] === 'function') AU[name](...a); },
   shake: x => { CC.shake += x; }, kick: x => { CC.kick += x; },
@@ -2926,7 +2996,7 @@ function mpFrame(wall, dt0, nowMs = performance.now()) {
     if (r === player || !PR.sample(r.id, sn, MP_T, { ownStep })) continue;
     r.path = MP_T.path === PR.td.BR ? BR : MAIN; r.s = MP_T.s; r.d = MP_T.d; r.h = MP_T.h; r.psi = MP_T.psi; r.speed = MP_T.speed; r.va = MP_T.va; r.vd = MP_T.vd;
     r.shieldT = MP_T.pw & 1 ? 1 : 0; r.surgeT = MP_T.pw & 2 ? 1 : 0;
-    r.lap = MP_T.lap; r.prog = MP_T.prog; r.boost = MP_T.boost; r.finished = MP_T.finished; r.steer = MP_T.steer; r.drift = MP_T.drift; r.thr = MP_T.thr; r.rollAI = MP_T.rollNet; r.autopilot = true;r.tk=MP_T.tk||0;
+    r.lap = MP_T.lap; r.prog = MP_T.prog; r.boost = MP_T.boost; r.finished = MP_T.finished; r.steer = MP_T.steer; r.drift = MP_T.drift; r.thr = MP_T.thr; r.rollAI = MP_T.rollNet; r.autopilot = true;r.tk=MP_T.tk||0;r.nx=MP_T.nx|0;r.tkS=r.nx&64?1:0;
     if (MP_T.netCrashed) { if (!(r.crashed > 0)) { sim.pose(r); r.crashed = 1.7; r.crashVel = r.F.clone().multiplyScalar(r.speed * 0.8).addScaledVector(r.Uw, 6); r.crashSpin = new V3(R(-4, 4), R(-6, 6), R(-4, 4)); } }
     else { r.crashed = 0; sim.pose(r); }
   }
@@ -3016,7 +3086,9 @@ if (DEBUG) {
     get roster() { return CAR_KEYS.slice(); },
     get selectedCar() { return { key: GAR.sel, paint: PAINTS[GAR.paint].name, raceBody: player && player.ship ? (player.ship.fallback ? 'PROCEDURAL FALLBACK' : 'glTF:' + player.ship.key) : null }; },
     get fleet() { return racers.map(r => ({ name: r.name, body: !r.ship ? null : r.ship.fallback ? 'PROCEDURAL FALLBACK (' + r.ship.key + ')' : 'glTF:' + r.ship.key, tris: r.ship ? r.ship.tris : 0, wheels: r.ship ? (r.ship.wheels || []).length : 0, emitters: r.ship ? (r.ship.emitters || []).length : 0 })); },
-    get speedFx() { return { kmh: player ? Math.round(player.speed * 3.6) : 0, boostAmt: +boostAmt.toFixed(2), blur: +MB.blur.toFixed(4), fov: +camera.fov.toFixed(1), setting: SETTINGS }; },
+    get speedFx() { return { kmh: player ? Math.round(player.speed * 3.6) : 0, boostAmt: +boostAmt.toFixed(2), blur: +MB.blur.toFixed(4), fov: +camera.fov.toFixed(1), setting: SETTINGS,
+      nitro: player ? { tier: player.nT, perfect: !!player.nPf, power: powerTier(player), landBurst: +(player.lbT || 0).toFixed(2), driftStage: player.mtS, miniTurbo: +(player.mtT || 0).toFixed(2), towHold: +(player.towH || 0).toFixed(2), level: +nitroAmt.toFixed(2), glow: +nitroGlow.toFixed(2) } : null,
+      camDist: +(CC.dist || 0).toFixed(2), camH: +CC.h.toFixed(2), lines: { amt: +LINES.amt.toFixed(3), clear: LINES.clear, wake: +LINES.wake.toFixed(3) }, exposure: +renderer.toneMappingExposure.toFixed(3), dressing: SPEED_DRESS && SPEED_DRESS.userData.speedDressing }; },
     get boost() { return player ? { meter: +player.meter.toFixed(3), active: !!player.boost, qaInfinite: !!player.qaBoost, exhaustParticlesLive: exLive } : null; },
     get state() { return state; },
     get rearView(){return rearViewHeld;},get paused() { return paused; },
@@ -3047,7 +3119,9 @@ if (DEBUG) {
         me: player ? { lap: player.lap, prog: +player.prog.toFixed(1), finished: player.finished, speed: +player.speed.toFixed(1) } : null, racers: racers.map(r => ({ id: r.id, name: r.name, lap: r.lap, prog: +r.prog.toFixed(1), body: r.ship ? (r.ship.fallback ? 'FALLBACK' : 'glTF:' + r.ship.key) : null })), recordsOffered: records.rejected.length + (lastRecordOffer ? 1 : 0) };
     },
     get timings() { return Object.fromEntries(performance.getEntriesByType('mark').filter(m => m.name.startsWith('ng:')).map(m => [m.name, Math.round(m.startTime)])); },
-    qa: { open: qaOpen, garageNext: qaGarageNext, boostDemo: () => { touch(); qaBoostDemo(false); }, invertedDemo: () => { touch(); qaBoostDemo(true); }, exit: toGarage, select: (k, p) => { if (p != null) GAR.paint = p; selectCar(k); } }
+    qa: { nitro: (tier = 1, perfect = false) => { touch(); Object.assign(player, { meter: 1, nT: tier, nPf: perfect ? 1 : 0, nGr: NITRO.REFIRE_GRACE, nPrev: 1 }); keys.boost = 1; if (perfect) nitroGlow = 1; },
+      place: (s, extra = {}) => { touch(); Object.assign(player, { path: MAIN, s, prevS: undefined, d: 0, h: H0, vh: 0, psi: 0, vd: 0, yawV: 0, steer: 0, jump: 0, tk: 0, ...extra }); player.lastRd = sim.rdist(MAIN, s); sim.pose(player); },
+      open: qaOpen, garageNext: qaGarageNext, boostDemo: () => { touch(); qaBoostDemo(false); }, invertedDemo: () => { touch(); qaBoostDemo(true); }, exit: toGarage, select: (k, p) => { if (p != null) GAR.paint = p; selectCar(k); } }
   };
   window.__ng = { auditBuildings(){const hits=[];for(const [label,list]of[['ground',bList],['hanging',hList]])for(let k=0;k<list.length;k++){const b=list[k];for(const path of[MAIN,...(HASBR?[BR]:[])]){let hit=false;for(let i=0;i<path.N&&!hit;i+=2){const w=path===BR?WB:Math.max(path.WL[i],path.WR[i]);for(const d of[-w,0,w]){const p=path.P[i],u=path.U[i],r=path.R[i],x=p.x+r.x*d,y=p.y+r.y*d,z=p.z+r.z*d;if(Math.abs(x-b.x)<b.w/2+1&&Math.abs(z-b.z)<b.d/2+1&&y>b.y0-2&&y<b.y0+b.h+2){hits.push({label,k,s:i*path.ds,branch:path===BR,x:b.x,z:b.z,y0:b.y0,h:b.h});hit=true;break;}}}if(hit)break;}}return hits;}, GAR, simCore: sim, records, rain, rainMat, shelterAt: (x, z) => (SHELTER_MAP ? shelterTop(SHELTER_MAP, x, z) : null), get state() { return state; }, get player() { touch(); return player; }, racers, drones, camera, scene, renderer, get fps() { return lastFps; }, keys, get MAIN() { return MAIN; }, get BR() { return BR; }, get SAm() { return SAm; }, get SBm() { return SBm; }, get map() { return MAPKEY; }, switchMap, get lastDispose() { return lastDispose; }, get worldChildren() { return WORLD.children.length; },
     // deterministic stepping for tests: n frames of 1/60 s (2 fixed steps each)

@@ -9,11 +9,13 @@ test('R5 comfort migration reaches existing users once without deleting other ch
  const chosen={...now,comfort:false,blur:1,shake:true};assert.deepEqual(migrateMotion(chosen),chosen);
  assert.deepEqual(migrateMotion(chosen,true),{...chosen,comfort:true,blur:0,shake:false});
 });
-test('Comfort FOV is almost fixed and ignores speed, tow and collision kick',()=>{
- for(const speed of [0,.5,1,2])for(const kick of [0,5,50])for(const tow of [0,1]){
-  assert.equal(raceFov(speed,0,kick,tow),72);assert.equal(raceFov(speed,1,kick,tow),72.8);
+// R6 TEST: Comfort now gets a gentle speed-linked FOV (see r6t-speedfx.test.mjs); it still ignores collision kick
+// and stays far narrower than Dynamic.
+test('Comfort FOV ignores collision kick and stays within its small range; Dynamic widens more',()=>{
+ for(const speed of [0,.5,1,2])for(const tow of [0,1]){
+  assert.equal(raceFov(speed,0,0,tow),raceFov(speed,0,50,tow));assert.ok(raceFov(speed,1,50,tow)<=78);assert.ok(raceFov(speed,0,0,tow)>=70);
  }
- assert.ok(raceFov(1,1,5,1,false)>85);
+ assert.ok(raceFov(1.2,1,5,1,false)>raceFov(1.2,1,5,1,true));
 });
 test('Shake off is really zero, Comfort reduces remaining shake and chase swing',()=>{
  assert.equal(cameraShake(5,false,true,1,2),0);assert.equal(cameraShake(5,false,false,1,2),0);

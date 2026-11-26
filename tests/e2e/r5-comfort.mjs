@@ -17,6 +17,6 @@ try{
  await page.evaluate(()=>{document.getElementById('setPanel').classList.add('hide');__ng.start();});await page.waitForFunction(()=>NG_DEBUG.state==='intro',null,{timeout:120000});await page.keyboard.press('Enter');await page.evaluate(()=>__ng.sim(3.4));
  const lineup=await page.evaluate(()=>__ng.racers.filter(r=>r.isAI).map(r=>({name:r.name,car:r.ship.key,asset:r.ship.fallback})));if(lineup.some(r=>r.asset||!r.car||/^(GHOST|VEX|BLITZ)/.test(r.name)))throw Error(JSON.stringify(lineup));
  const race=await page.evaluate(()=>{const p=__ng.player;Object.assign(p,{s:350,d:0,va:90,vd:0,speed:90,h:1,vh:0,psi:0});Object.assign(__ng.keys,{up:1,boost:1});__ng.sim(.5);__ng.render();return NG_DEBUG.speedFx;});
- if(race.fov>73.2)throw Error(JSON.stringify(race));await page.screenshot({path:`${out}/boost-comfort.png`});if(errors.length)throw Error(errors.join('\n'));
+ if(race.fov>78.2)throw Error(JSON.stringify(race));   // R6 TEST: Comfort has a gentle speed/nitro FOV range up to 78await page.screenshot({path:`${out}/boost-comfort.png`});if(errors.length)throw Error(errors.join('\n'));
  writeFileSync(`${out}/results.json`,JSON.stringify({initial,race,lineup,errors},null,2));console.log(JSON.stringify({initial,race,lineup,errors}));
 }finally{await browser.close();await server.close();}

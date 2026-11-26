@@ -1,5 +1,7 @@
 # NIGHTGRID multiplayer protocol v2
 
+Wire `PROTOCOL` constant is now **5** (R6 TEST candidate): appended compact field `nx`, earlier indices unchanged. Protocol 4 (R5) clients and Workers refuse protocol 5 peers at `hello`.
+
 JSON text WebSocket frames. Source of truth: `src/net/protocol.js` (shared by browser, Node runtime,
 Durable Object and tests). `PROTOCOL = 2`.
 
@@ -65,7 +67,7 @@ Server rules (`server/room-server.js`):
 | `q` | frames queued for this client |
 | `ms` | total missed frames for this client |
 | `me` | the client's own full racer state (for reconciliation) |
-| `a` | compact state of every racer: `id, branch, s, d, h, psi, speed, lap, prog, boost, finished, crashed, roll, steer, drift, thr` |
+| `a` | compact state of every racer: `id, branch, s, d, h, psi, speed, lap, prog, boost, finished, crashed, roll, steer, drift, thr, pw, tk, nx` (`pw` M8 power flags, `tk` R5 body roll, `nx` protocol 5 / R6 TEST packed nitro byte: bits 0-1 tier, 2 perfect, 3 landing burst, 4-5 drift stage, 6 flat spin, 7 slip hold; see `src/core/nitro.js`) |
 | `dr` | drones `[s, h, vh]` |
 | `fo` | finish order (ids) |
 

@@ -3,7 +3,8 @@
 import { chromium } from 'playwright';
 export const BASE = process.env.NG_BASE || 'http://127.0.0.1:4174/';
 export async function launch() {
-  return chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+  // NG_CHROME: optional path to a locally installed Chrome/Chromium when Playwright's bundled browser is not installed.
+  return chromium.launch({ ...(process.env.NG_CHROME ? { executablePath: process.env.NG_CHROME } : {}), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 }
 // Opens the game; blocks third-party font requests (offline, deterministic).
 export async function openGame(browser, { width = 1280, height = 675, query = '', ctxOpts = {}, waitTitle = true } = {}) {

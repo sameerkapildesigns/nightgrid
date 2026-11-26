@@ -203,7 +203,7 @@ test('finished (and crashed / airborne) racers cannot collect; tie in one step g
 test('snapshot restore preserves claim cooldowns, power timers, debounce and pad respawn (mid-cooldown resume == uninterrupted)', () => {
   const { sim } = mkSim('technical', 2); sim.startRace(); const [A] = sim.racers;
   const p = sim.pads.find(x => x.kind === 'S'); put(sim, A, p.s - 1, p.d, 30); sim.step(SIM_DT);
-  for (let i = 0; i < 100; i++) sim.step(SIM_DT);
+  for (let i = 0; i < 40; i++) sim.step(SIM_DT);   // R6 TEST: PAD_RESPAWN 0.5 s, stay inside it
   A.obT = 0.3; A.passT = 0.2; A.surgeT = 0.9;
   const sn = JSON.parse(JSON.stringify(sim.snapshot()));
   const t = createSim({ seed: 99 }); t.setTrack('technical'); t.importSnapshot(sn);

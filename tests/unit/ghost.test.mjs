@@ -1,3 +1,4 @@
+import { PROTOCOL } from '../../src/net/protocol.js';
 // M5 ghost rule (approved 18 Nov 2026): multiplayer rooms have NO car-to-car contact (no push, no impulse,
 // no bump event) for humans and bots; walls and drones unchanged; single-player keeps contact.
 import { test } from 'node:test';
@@ -69,7 +70,7 @@ test('room server races are ghost and say so in the race message', () => {
   const timers = { now: () => 1000, setInterval: () => 1, clearInterval: () => { }, setTimeout: () => 1, clearTimeout: () => { } };
   const rs = new RoomServer({ code: 'ABCDEF', build: 'b', timers, random: a => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11) & 255; return a; } });
   const conn = { send: t => sent.push(JSON.parse(t)), close: () => { } };
-  rs.connect(conn); rs.message(conn, JSON.stringify({ t: 'hello', p: 4, build: 'b', name: 'H' }));
+  rs.connect(conn); rs.message(conn, JSON.stringify({ t: 'hello', p: PROTOCOL, build: 'b', name: 'H' }));
   rs.message(conn, JSON.stringify({ t: 'addBot' })); rs.message(conn, JSON.stringify({ t: 'ready', ready: true })); rs.message(conn, JSON.stringify({ t: 'start' }));
   const race = sent.find(m => m.t === 'race');
   assert.ok(race, 'race started'); assert.equal(rs.sim.ghost, true); assert.equal(race.snap.ghost, true);

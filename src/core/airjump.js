@@ -18,16 +18,18 @@
 // Gates (rampProblems / buildRamps): upright road (U.y >= UP_MIN), gentle curvature, no tunnel, outside the fork
 // region, not across the lap seam, not on reversed variants (ramps are directional). Invalid ramps are dropped.
 //
-// Tricks: drift + steer (|steer| >= TRICK_STEER) while airborne starts one full roll (2*pi in TRICK_T) only if the
-// predicted remaining airtime covers it plus a margin; a started roll is committed and runs at a fixed rate. At most
-// TRICK_MAX completed rolls per jump. The roll is a body angle only (presentation reads r.tk); it never moves the car
-// or the camera. Reward: only on a clean landing of an authored jump, and only one reward opportunity per ramp per
+// Tricks (R6 TEST: one-button, assisted): a fresh press of the trick button (drift / X, or touch Brake) while airborne
+// starts one full rotation (2*pi in TRICK_T) only if the predicted remaining airtime covers it plus a margin and the
+// racer can pay the trick cost (sim passes it; R6: 10 % of the bar). Steer only picks the style: steer held left/right
+// (|steer| >= TRICK_STEER) = barrel roll that way, no steer = flat spin (r.tkS = 1). A started trick is committed and
+// runs at a fixed rate. At most TRICK_MAX completed tricks per jump. The rotation is a body angle only (presentation
+// reads r.tk / r.tkS); it never moves the car or the camera. Reward: only on a clean landing of an authored jump, and only one reward opportunity per ramp per
 // lap per racer (claimed at launch, so a messy first attempt forfeits that lap's reward). No jump is required to finish.
 import { wrapA } from './math.js';
  
 export const AIR = Object.freeze({
   G: 14,                 // m/s^2 world-vertical gravity in flight (sim GRAV 3.43 would float for 5+ s)
-  POP_MAX: 4,            // m/s cap on an authored lip pop
+  POP_MAX: 5,            // m/s cap on an authored lip pop (R6 TEST: 4 -> 5 for the bigger kickers)
   VY_MAX: 18,            // m/s cap on launch vertical speed (bounds the apex at launch; never clamped mid-flight)
   LIP_H: 2.5,            // m above H0: racer must be on/near the road to launch (crest lift before a lip stays below this)
   LIP_PRE: 15,           // m of road before the lip that must pass the gates too
@@ -39,7 +41,7 @@ export const AIR = Object.freeze({
   TRICK_T: 0.8,          // s per full roll
   TRICK_MARGIN: 0.15,    // s of predicted air left over when a roll would finish
   TRICK_MAX: 2,          // completed rolls per jump
-  TRICK_STEER: 0.6,      // |steer| needed (with drift) to start a roll
+  TRICK_STEER: 0.35,     // |steer| that picks a barrel roll direction; below it the trick is a flat spin
   CLEAN_PSI: 0.5,        // rad: landing heading within ~29 deg of the road
   MESSY_KEEP: 0.92,      // speed kept after touching down mid-roll
   REWARD_LAND: 0.06, REWARD_ROLL: 0.12,   // meter: clean landing + per completed roll (max 0.30)
@@ -98,7 +100,7 @@ export function tryLaunch(r, td, ramps, vAlong, H0) {
     const q = roadAt(td.MAIN, s1, r.d, _q);
     const vy = Math.min(AIR.VY_MAX, vAlong * q.ty + (r.vh || 0) * q.uy + rp.pop);
     r.jump = 1; r.jRamp = rp.id; r.jT = 0; r.jY = q.y + r.h * q.uy; r.jVy = vy;
-    r.tk = 0; r.tkDir = 0; r.tkN = 0; r.air = true;
+    r.tk = 0; r.tkDir = 0; r.tkN = 0; r.tkS = 0; r.air = true;
     return rp;
   }
   return null;
@@ -114,12 +116,15 @@ export function remainingAir(r, td, vAlong, H0) {
   }
   return t;
 }
-function startTrick(r, td, vAlong, input, H0) {
-  if (r.tkDir || r.tkN >= AIR.TRICK_MAX || !(input.drift||input.down)) return;
-  const st = (+input.right || 0) - (+input.left || 0);
-  if (Math.abs(st) < AIR.TRICK_STEER) return;
+// trick: { cost, pay(cost) -> bool } from the sim (meter gamble); omitted = free (tests, tooling).
+function startTrick(r, td, vAlong, input, H0, trick) {
+  const btn = !!(input.drift || input.down), rise = btn && !r.tkP; r.tkP = btn ? 1 : 0;
+  if (!rise || r.tkDir || r.tkN >= AIR.TRICK_MAX) return;
   if (remainingAir(r, td, vAlong, H0) < AIR.TRICK_T + AIR.TRICK_MARGIN) return;
-  r.tkDir = st > 0 ? 1 : -1;
+  if (trick && trick.cost > 0 && !trick.pay(trick.cost)) return;
+  const st = (+input.right || 0) - (+input.left || 0);
+  r.tkS = Math.abs(st) >= AIR.TRICK_STEER ? 0 : 1;
+  r.tkDir = st < 0 ? -1 : 1;
 }
 function advanceTrick(r, dt) {
   if (!r.tkDir) return;
@@ -133,10 +138,11 @@ function land(r) {
   if (r.h < 0.4) r.h = 0.4;   // hover floor; only reachable at > 72 m/s closing speed (validated ramps: < 25)
   r.jump = 0; r.jT = 0; r.jVy = 0; r.tkDir = 0; r.air = false;
   r.tk = open ? wrapA(r.tk) : 0;   // completed rolls are whole turns; an open one settles via settleTrick
+  if (!open) r.tkS = 0;
   return info;
 }
 // One flight step. Call after s/d advanced this step. Returns landing info on touchdown, else null.
-export function airStep(r, td, vAlong, dt, input, H0, canTrick) {
+export function airStep(r, td, vAlong, dt, input, H0, canTrick, trick = null) {
   const M = td.MAIN;
   if (r.path !== M) { cancelJump(r); return null; }   // unreachable for validated ramps (no fork inside a ramp window)
   r.jT += dt;
@@ -145,7 +151,7 @@ export function airStep(r, td, vAlong, dt, input, H0, canTrick) {
   const q = roadAt(M, r.s, r.d, _q), uy = Math.max(0.5, q.uy);
   r.h = (r.jY - q.y) / uy;
   r.vh = (r.jVy - vAlong * q.ty) / uy;   // closing speed relative to the road surface under the car
-  if (canTrick && input) startTrick(r, td, vAlong, input, H0);
+  if (canTrick && input) startTrick(r, td, vAlong, input, H0, trick);
   advanceTrick(r, dt);
   return r.h <= H0 && r.vh <= 0 ? land(r) : null;
 }
@@ -154,9 +160,10 @@ export function settleTrick(r, dt) {
   if (r.jump || !r.tk) return;
   const a = wrapA(r.tk) * Math.exp(-14 * dt);
   r.tk = Math.abs(a) < 1e-3 ? 0 : a;
+  if (!r.tk) r.tkS = 0;
 }
 // Reset / respawn / crash / grid: drop any flight state (keeps jAw, the per-lap reward ledger, and h).
-export function cancelJump(r) { r.jump = 0; r.jT = 0; r.jY = 0; r.jVy = 0; r.tk = 0; r.tkDir = 0; r.tkN = 0; r.jElig = 0; }
+export function cancelJump(r) { r.jump = 0; r.jT = 0; r.jY = 0; r.jVy = 0; r.tk = 0; r.tkDir = 0; r.tkN = 0; r.jElig = 0; r.tkS = 0; }
 // Respawn position: never inside a ramp take-off/landing window; back up before the lip instead.
 export function respawnS(ramps, s, L) {
   for (const rp of ramps || []) if (s >= rp.lip - AIR.RESPAWN_WINDOW_PRE && s <= rp.end + AIR.RESPAWN_WINDOW_POST) return modL(rp.lip - AIR.RESPAWN_PRE, L);

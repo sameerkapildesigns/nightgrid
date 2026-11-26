@@ -10,8 +10,10 @@ export const HAZ = {
   CAR_HALF_LEN: 2.6, CAR_HALF_W: 1.4,                  // racer contact box (same as the drone model)
   OB_SPEED_KEEP: 0.6, OB_MAX_LOSS: 35, OB_GLANCE: 6, OB_DEBOUNCE: 0.5,
   START_CLEAR: 300, SEAM_CLEAR: 100, RUNUP: 120, RUNUP_K: 1 / 260, MIN_UPY: 0.8, OB_SPACING: 180, PAD_CLEAR: 80,
-  PAD_HALF_LEN: 5.0, PAD_HALF_W: 3.4, BOOST_PAD_HALF_LEN: 10, PAD_VISUAL_HALF_W: 2.8, PAD_RESPAWN: 1.5, CLAIM_COOLDOWN: 1.5,
-  SHIELD_TIME: 15, SHIELD_PASS: 0.4, SURGE_TIME: 2.2, SURGE_MAX:3.6, BOOST_REFILL: 0.35,
+  PAD_HALF_LEN: 5.0, PAD_HALF_W: 3.4, BOOST_PAD_HALF_LEN: 10, PAD_VISUAL_HALF_W: 2.8, PAD_RESPAWN: 0.5, CLAIM_COOLDOWN: 1.5,   // R6 TEST: consumables re-arm almost instantly (R5: 1.5 s)
+ 
+  SHIELD_TIME: 15, SHIELD_PASS: 0.4, SURGE_TIME: 2.2, SURGE_MAX:3.6,
+  BOOST_REFILL: 0.25, CANISTER_REFILL: 0.5,   // R6 TEST: gold arrow pad +25 % (and a free Tier-2 surge), nitro canister +50 % (R5: 35 % each)
   DRONE_HOP: 2.8, DRONE_HOP_RANGE: 9
 };
 export const OB_COUNT = { velocity: 4, technical: 3, casino: 3, summit: 3, legacy: 4,drift:0 };

@@ -5,7 +5,8 @@ import {buildHazards} from '../../src/core/hazards.js';
 import {buildWeaponBoxes} from '../../src/core/weapons.js';
 import {createSim} from '../../src/core/sim.js';
 
-const expected={velocity:[5150,5250],technical:[3250,3320],casino:[5180,5250],summit:[5580,5670],drift:[3000,3080],legacy:[5400,5500]};
+const expected={velocity:[5420,5520],   // R6 TEST: two-inversion Velocity
+  technical:[3250,3320],casino:[5180,5250],summit:[5580,5670],drift:[3000,3080],legacy:[5400,5500]};
 for(const key of MAP_KEYS)test(`${key} R4: deliberate length, clear distant road corridors, ramps free of obstacles`,()=>{
  const td=buildTrackData(key),M=td.MAIN,[lo,hi]=expected[key];assert.ok(M.L>lo&&M.L<hi);
  // Sampled road envelopes include car/rail breathing room. Adjacent turns are excluded.

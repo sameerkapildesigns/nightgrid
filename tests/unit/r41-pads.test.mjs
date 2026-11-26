@@ -9,6 +9,8 @@ for(const map of MAP_KEYS)for(const vr of [0,1,2,3]){
  test(`${map} variant ${vr}: gold and green overdrive collect on the visible front and side edges`,()=>{
   const s=createSim({seed:31});s.setTrack(map,vr);s.ghost=true;s.hazards=true;s.addSeats([{id:'p',kind:'human'}],'p');s.drones=[];s.obstacles=[];s.startRace();
   for(const extra of [false,true]){
+   // R6 TEST: Shinrai's only straight now carries the kicker ramp, so the seed has no legal extra gold pad there.
+   if(extra&&map==='drift'){assert.ok(!s.pads.some(p=>p.extra),'drift: no extra pad expected (ramp zone)');continue;}
    const p=s.pads.find(p=>p.kind==='B'&&!!p.extra===extra);assert.ok(p);
    const r=s.player;Object.assign(r,{s:p.s-9,d:p.d+HAZ.PAD_VISUAL_HALF_W+.9,va:0,vd:0,psi:0,h:1,vh:0,speed:0,surgeT:0,padTouch:{},finished:false});
    s.pads=[{...p,readyAt:0}];s.step(dt);assert.ok(r.surgeT>0,'visible outer half grants overdrive');assert.equal(s.pads[0].readyAt,0,'arrows stay ready');

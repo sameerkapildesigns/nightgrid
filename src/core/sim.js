@@ -14,6 +14,8 @@ import { updateCatchup } from './catchup.js';
 import { R5_BALANCE as BAL,downhill,downhillCap } from './balance.js';
 import {trafficProfile,trafficAlpha,trafficStarts} from './traffic.js';
 import {AIR,buildRamps,tryLaunch,airStep,settleTrick,cancelJump,respawnS} from './airjump.js';
+import { NITRO, nitroStep, driftStep, nitroTimers, breakDraft, powerTier, tierCap, resetNitro } from './nitro.js';
+import { botSkill, botPaceMul, botBaseMul } from './botpace.js';
 import { buildTrackData, frameAt as frameAtTD, kgAt as kgAtTD, raceS as raceSTD, rdist as rdistTD, mkF, S0, H0, WB } from './maps.js';
 
 export { H0, S0 };
@@ -35,7 +37,9 @@ const FINISH_PERS = { vmax: 60, lat: 50, acc: 20, brake: 40, off: 0, short: 0, a
 // ~1.6 s at race pace). Returns [metres behind the start line, lateral offset] per grid slot.
 export const MAX_RACERS = 20, GRID_FRONT = 14, GRID_ROW = 8, GRID_WIDE = 4;
 const GRID_V5B = [[14, -4.4], [14, 4.4], [28, -4.4], [28, 4.4]];
-function gridLane(n, W0, slot) { return n <= 4 ? GRID_V5B[slot][1] : (slot % GRID_WIDE - (GRID_WIDE - 1) / 2) * Math.min(5.2, (2 * W0 - 2 * 2.4) / GRID_WIDE); }
+// slot >= 4 with n <= 4 happens in a client prediction sim, which holds only the local car but keeps its
+// original seat index (Fun Friday: seats 5-6 of 6 died here at the finish, 'worker-failed').
+function gridLane(n, W0, slot) { return n <= 4 && slot < GRID_V5B.length ? GRID_V5B[slot][1] : (slot % GRID_WIDE - (GRID_WIDE - 1) / 2) * Math.min(5.2, (2 * W0 - 2 * 2.4) / GRID_WIDE); }
 export function gridSlots(n, W0) {
   if (n <= 4) return GRID_V5B.slice(0, Math.max(n, 4));
   const out = [];
@@ -43,7 +47,8 @@ export function gridSlots(n, W0) {
   return out;
 }
 
-export const BOOST_REGEN_RATE = BAL.passive, BOOST_REGEN_DELAY = 0.75, BOOST_RELOCK = 0.05;
+// R6 TEST: passive regen is NITRO.PASSIVE (R5 BAL.passive 0.10 kept in balance.js for reference/tests of R5 values).
+export const BOOST_REGEN_RATE = NITRO.PASSIVE, BOOST_REGEN_DELAY = NITRO.REGEN_DELAY, BOOST_RELOCK = NITRO.RELOCK;
 export function createSim({ seed = 4242, events = null } = {}) {
   // mulberry32 with exportable state (snapshot/import parity)
   const rng = { a: seed | 0 };
@@ -114,7 +119,8 @@ export function createSim({ seed = 4242, events = null } = {}) {
       vf: 0, vl: 0, acc: 0, phase: R(0, 10), scrape: false, scrapeSide: 0, droneT: 0, sector: 0, takeShort: false,
       draftT: 0, tow: 0, slingT: 0, crashed: 0, phA: R(0, 10), phB: R(0, 10), aiBoostT: 0, aiBoostCD: R(4, 10), blockD: 0,
       world: new Vec3(), F: new Vec3(), Uw: new Vec3(), lastSign: {}, nearRail: 0, flapK: 0,
-      jump:0,jT:0,jY:0,jVy:0,jRamp:-1,jElig:0,jAw:{},tk:0,tkDir:0,tkN:0,jWall:false,
+      jump:0,jT:0,jY:0,jVy:0,jRamp:-1,jElig:0,jAw:{},tk:0,tkDir:0,tkN:0,tkS:0,tkP:0,jWall:false,
+      nT:0,nPf:0,nPrev:0,nGr:0,lbT:0,mtT:0,mtS:0,mtLast:0,dfT:0,dfOff:0,towH:0,airE:0,skill:0,paceMul:1,
       carMods: null, wallLim: 1.2, shieldT: 0, surgeT: 0, powCD: 0, obT: 0, passT: 0, lapIntegrity: { teleport: false, autopilot: false, debug: false, assist: false }, catchMul: 1,padTouch:{},
       input: { up: 0, down: 0, left: 0, right: 0, boost: 0, drift: 0 }, wrongWayT: 0, bestLap: Infinity, bestSplits: [], curSplits: [], id: null
     };
@@ -123,7 +129,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     sim.player = makeRacer('YOU', false, null, '#00f0ff'); sim.player.input = sim.input; sim.player.id = 'p0';
     for (const [k,{ name, css,persKey,car }] of rivals.entries()) { const pers=PERS[persKey]?persKey:name.split(' ')[0],r = makeRacer(name, true, PERS[pers], css || PERS[pers].css);r.npcCar=car||null; r.persKey=pers;r.id = 'bot'+k; sim.racers.push(r); }
     sim.racers.unshift(sim.player);
-    sim.player.gridSlot = sim.racers.length-1; sim.racers.slice(1).forEach((r, k) => { r.gridSlot = k; });
+    sim.player.gridSlot = sim.racers.length-1; sim.racers.slice(1).forEach((r, k) => { r.gridSlot = k; r.skill = botSkill(seed, k); });
     addDrones();
   }
   // Multiplayer/server: seats in order, kind 'human' | 'bot' (bots use AI personalities). focusId: local
@@ -135,7 +141,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     seats.forEach((st, k) => {
       const bot = st.kind === 'bot', pn = bot ? (PERS[st.pers] ? st.pers : BOT_NAMES[b++ % 3]) : null;
       const r = makeRacer(st.name || (bot ? pn : 'P' + (k + 1)), bot, bot ? PERS[pn] : null, st.css || (bot ? PERS[pn].css : '#00f0ff'));
-      r.id = st.id; r.gridSlot = k; if (st.carMods) r.carMods = st.carMods;
+      r.id = st.id; r.gridSlot = k; if (st.carMods) r.carMods = st.carMods; if (bot) r.skill = botSkill(seed, k);
       sim.racers.push(r);
       if (st.id === focusId) { sim.player = r; r.input = sim.input; }
     });
@@ -155,7 +161,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     r.sector = MAIN.sec[Math.round(r.s / MAIN.ds) % MAIN.N]; r.takeShort = false; r.air = false; r.airT = 0; r.aiBoostT = 0;
     r.lapIntegrity = { teleport: false, autopilot: false, debug: false, assist: false }; r.catchMul = 1;r.padTouch={};r.recoveryBoostAt=0;
     r.shieldT = 0; r.surgeT = 0; r.powCD = 0; r.obT = 0; r.passT = 0;
-    cancelJump(r);r.jAw={};r.jRamp=-1;
+    cancelJump(r);r.jAw={};r.jRamp=-1;r.tkP=0;resetNitro(r);r.nPrev=0;r.paceMul=1;
     resetWeaponRacer(r);
     ev.racerReset(r);
   }
@@ -177,7 +183,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     r.meter = Math.min(1, r.meter + amt); if (isFocus(r)) ev.earn(txt, col, amt);
   }
   function jumpLaunched(r,rp){
-    r.jAw||={};const key='r'+rp.id;r.jElig=r.jAw[key]!==r.lap?1:0;r.jAw[key]=r.lap;r.jWall=!!r.scrape;
+    r.jAw||={};const key='r'+rp.id;r.jElig=r.jAw[key]!==r.lap?1:0;r.jAw[key]=r.lap;r.jWall=!!r.scrape;r.airE=0;
     ev.racer('jump',r,rp.id);if(isFocus(r))ev.sfx('whoosh');
   }
   function jumpLanded(r,info){
@@ -185,9 +191,13 @@ export function createSim({ seed = 4242, events = null } = {}) {
     if(info.open){if(r.autopilot)r.speed*=AIR.MESSY_KEEP;else{r.va*=AIR.MESSY_KEEP;r.vd*=AIR.MESSY_KEEP;}}
     const amt=clean&&r.jElig?AIR.REWARD_LAND+AIR.REWARD_ROLL*info.rolls:0;r.jElig=0;
     ev.racer('land',r,{...info,clean,amt});
-    if(amt>0)earn(r,info.rolls===2?'DOUBLE ROLL':info.rolls===1?'BARREL ROLL':'CLEAN LANDING','#7dff4a',amt);
+    if(amt>0)earn(r,info.rolls===2?'DOUBLE TRICK':info.rolls===1?(r.tkS?'FLAT SPIN':'BARREL ROLL'):'CLEAN LANDING','#7dff4a',amt);
+    // R6 TEST: a completed trick landed clean on a reward-eligible jump fires a short Tier-2 landing burst (no drain).
+    if(clean&&amt>0&&info.rolls>0&&!r.autopilot&&!r.isAI){r.lbT=NITRO.LAND_BURST_T;ev.racer('landBurst',r,info.rolls);if(isFocus(r)){ev.flash('LANDING BOOST','#7dff4a');ev.kick(5);ev.sfx('whoosh');}}
     if(isFocus(r)){ev.cp(`AIR ${info.airT.toFixed(1)}s${clean?'':' · MESSY'}`);ev.sfx('thud',Math.min(.8,.3+info.rel/30));}
   }
+  // R6 TEST trick gamble: starting a trick costs NITRO.TRICK_COST of the bar; no bar, no trick.
+  function trickPay(r){return{cost:NITRO.TRICK_COST,pay(c){if(r.autopilot||r.isAI||!(r.meter>=c))return false;r.meter-=c;ev.racer('trick',r,c);if(isFocus(r))ev.sfx('zip');return true;}};}
   function hoverStep(r, kn, speed, dt) {
     const cen = clamp(-speed * speed * kn, -130, 150);
     let ah = cen - r.vh * 11;
@@ -246,12 +256,12 @@ export function createSim({ seed = 4242, events = null } = {}) {
     // M6 boost: drain while held; once emptied while held it stays off until released or refilled to
     // BOOST_RELOCK (no micro-boost flicker from small skill earns). Passive regen BOOST_REGEN_RATE /s only
     // after the button has been released for BOOST_REGEN_DELAY s and not after finishing; skill earns unchanged.
-    if (keys.boost) { r.boostRelT = 0; if (r.meter <= 0.01) r.boostLock = true; else if (r.meter >= BOOST_RELOCK) r.boostLock = false; }
-    else { r.boostRelT += dt; r.boostLock = false; }
-    // M8 self-boost pickup: surgeT forces boost for its duration without draining the meter
-    const wantB = keys.boost && r.meter > 0.01 && !r.boostLock, surge = r.surgeT > 0;
-    r.boost = !(r.empT > 0) && (wantB || surge); if (wantB && !surge && !(r.empT > 0)) r.meter = Math.max(0, r.meter - dt * 0.25);
-    else if (!keys.boost && !r.finished && r.boostRelT >= BOOST_REGEN_DELAY) r.meter = Math.min(1, r.meter + dt * BOOST_REGEN_RATE);
+    // R6 TEST tiered nitro (nitro.js): press = Tier 1, re-fire = next tier, re-fire in the last 20 % = Perfect Nitro.
+    // Pickup surge (gold arrows) and the landing burst force Tier-2 power without draining. EMP locks the burn.
+    const ncue = nitroStep(r, keys.boost, dt, { locked: r.empT > 0, finished: r.finished, free: r.surgeT > 0 || r.lbT > 0 });
+    if (ncue && ncue !== 'end') { ev.racer('nitro', r, { cue: ncue, tier: r.nT, perfect: !!r.nPf }); if (isFocus(r)) ev.nitro(ncue, r.nT, !!r.nPf); }
+    const ptier = r.empT > 0 ? 0 : powerTier(r);
+    r.boost = ptier > 0;
     const air = r.air;
     let vf = r.va * Math.cos(r.psi) - r.vd * Math.sin(r.psi);
     const avf = Math.abs(vf);
@@ -264,7 +274,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     const airbrake = (!!keys.drift || brakeDrift || hardTurnDrift) && Math.abs(r.steer) > 0.25 && vf > 28;
     r.brakeT = brk ? (r.brakeT || 0) + dt : 0;
     let yawT = -r.steer * 2.2 * sf * (vf < -0.5 ? -1 : 1) * (airbrake ? 1.15 : 1) * (air ? 0.35 : 1);
-    if(r.tkDir||(r.jump&&(keys.drift||keys.down)&&Math.abs(st)>=AIR.TRICK_STEER))yawT=0;
+    if(r.tkDir||(r.jump&&(keys.drift||keys.down)))yawT=0;   // trick button in the air: steer picks the trick, never yaws
     // racing-line assist when inverted / on the wall: gently aim back toward the middle (player still steers)
     if (sim.mode==='assisted' && (steep || pth === BR) && vf > 15) {
       const dT = 0, lat = clamp((dT - r.d) * 0.05, -0.35, 0.35);
@@ -280,12 +290,15 @@ export function createSim({ seed = 4242, events = null } = {}) {
     const CM = r.carMods || { vmax: 1, acc: 1, grip: 1 };
     const CU = r.catchMul || 1;   // R2 catch-up assist: 1 except solo and far behind (catchup.js)
     const gy=r.jump?0:f.T.y;
-    const capN = PC.normal * CM.vmax / FASTEST_MOD * CU * downhillCap(gy), capB = PC.boost * CM.vmax / FASTEST_MOD * CU * downhillCap(gy);
+    const capK = CM.vmax / FASTEST_MOD * CU * downhillCap(gy);
+    const capN = PC.normal * capK, capB = tierCap(PC.normal, PC.boost, Math.max(1, ptier)) * capK;
     const vmax = (r.boost ? capB : capN) * (MD.draftOverCap ? 1 + BAL.draftCap * tow : 1);
     let a = 0;
-    const tm = air ? 0.25 : 1;
-    if (thr) a += (r.boost ? BAL.boostAccel : BAL.normalAccel) * CM.acc * tm * Math.max(-0.5, 1 - (vf / vmax) * (vf / vmax));
-    else if (r.boost) a += 34 * tm * Math.max(0, 1 - (vf / vmax) * (vf / vmax));
+    const tm = air ? 0.25 : 1, accK = r.boost ? NITRO.ACC[ptier] : 1;
+    if (thr) a += (r.boost ? BAL.boostAccel * accK : BAL.normalAccel) * CM.acc * tm * Math.max(-0.5, 1 - (vf / vmax) * (vf / vmax));
+    else if (r.boost) a += 34 * accK * tm * Math.max(0, 1 - (vf / vmax) * (vf / vmax));
+    // R6 TEST drift mini-turbo burst: a push that never carries the car past the Tier-1 cap.
+    if (r.mtT > 0 && !air) { const c1 = tierCap(PC.normal, PC.boost, 1) * capK; if (vf < c1) a += NITRO.DRIFT_BURST_ACC * Math.min(1, (c1 - vf) / 4); }
     if (vf > vmax) a -= (vf - vmax) * 1.2;
     if (airbrake && !air) a -= brk ? 18 : 9;
     else if (brk && !air) a -= vf > 0.5 ? MD.brake0 + (MD.brakeMax - MD.brake0) * Math.min(1, r.brakeT / MD.brakeRamp) : 16;
@@ -317,6 +330,10 @@ export function createSim({ seed = 4242, events = null } = {}) {
     r.prevS = r.s; r.s += dsm; transitions(r);
     r.vf = vf; r.vl = vl; r.acc = a; r.speed = Math.hypot(r.va, r.vd);
     if (r.drift && vf > 30 && Math.abs(kg)>1/300) earn(r, 'DRIFT', '#ffc23f', dt * BAL.driftRegen);
+    const dcue = driftStep(r, r.drift && vf > NITRO.DRIFT_MIN_V && !air, dt);
+    if (dcue && isFocus(r)) ev.miniTurbo(dcue, dcue === 'burst' ? r.mtLast : r.mtS);
+    // R6 TEST: a small reward for holding speed on an inverted deck (bounded by the authored inverted distance).
+    if (inverted && !air && vf > NITRO.INVERT_MIN_V) earn(r, 'INVERTED', '#9a7bff', dt * NITRO.INVERT_RATE);
     // walls
     const [wl, wr, rl, rrl] = walls(r);
     const lim = r.wallLim; r.scrape = false;
@@ -335,7 +352,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
             r.vd -= s * vn * 1.3; const k = 1 - Math.min(0.28, vn * 0.009); r.va *= k; r.vd *= k;
           }
           if (Math.abs(r.psi) < 1.4) r.psi -= r.psi * Math.min(0.6, vn * 0.03);
-          if (vn >= 2.5 && isFocus(r)) ev.wallHit(r, vn, s, _fp.R);
+          if (vn >= 2.5) { breakDraft(r); if (isFocus(r)) ev.wallHit(r, vn, s, _fp.R); }
         }
         r.scrape = true; r.scrapeSide = s;if(r.jump)r.jWall=true;
       }
@@ -345,8 +362,12 @@ export function createSim({ seed = 4242, events = null } = {}) {
       if (gap < 1.1 && rails) { r.nearRail += dt; earn(r, 'NEAR MISS · RAIL', '#00f0ff', dt * 0.14); } else r.nearRail = 0;
     }
     const wasAir=r.air;let impact=0,landed=null;
-    if(r.jump)landed=airStep(r,td,Math.max(0,r.va),dt,keys,H0,true);
-    else{impact=hoverStep(r,kn,Math.max(0,r.va),dt);settleTrick(r,dt);r.air=r.h>H0+.7;const rp=tryLaunch(r,td,sim.ramps,Math.max(0,r.va),H0);if(rp)jumpLaunched(r,rp);}
+    if(r.jump){
+      landed=airStep(r,td,Math.max(0,r.va),dt,keys,H0,true,trickPay(r));
+      // R6 TEST: airtime on a reward-eligible authored jump earns the bar, capped per jump (no farming).
+      if(r.jump&&r.jElig&&r.airE<NITRO.AIR_CAP){const amt=Math.min(NITRO.AIR_CAP-r.airE,NITRO.AIR_RATE*dt);r.airE+=amt;earn(r,'AIR','#7dd8ff',amt);}
+    }
+    else{r.tkP=(keys.drift||keys.down)?1:0;impact=hoverStep(r,kn,Math.max(0,r.va),dt);settleTrick(r,dt);r.air=r.h>H0+.7;const rp=tryLaunch(r,td,sim.ramps,Math.max(0,r.va),H0);if(rp)jumpLaunched(r,rp);}
     if(landed)jumpLanded(r,landed);
     if(r.air)r.airT+=dt;
     if(wasAir&&!r.air){if(!landed&&r.airT>.35&&isFocus(r)){ev.cp(`AIRTIME ${r.airT.toFixed(1)}s`);ev.sfx('thud',.6);ev.shake(.35);}r.airT=0;}
@@ -363,6 +384,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     r.path = MAIN; r.s = HASBR ? mod(SAm - 60, MAIN.L) : mod(raceS(r.path, r.s) - 40, MAIN.L); r.d = 0; r.psi = 0; r.va = 32; r.vd = 0; r.h = H0 + 1.5; r.vh = 0; r.prevS = r.s;
     r.s=respawnS(sim.ramps,r.s,MAIN.L);r.prevS=r.s;cancelJump(r);
     r.crashed = 0; r.yawV = 0; r.steer = 0;
+    resetNitro(r); if (!r.isAI) r.meter = Math.max(r.meter, NITRO.WRECK_REFILL);   // R6 TEST: wreck recovery refills the bar
     const nd = rdist(MAIN, r.s); let delta = nd - r.lastRd; if (delta > LAPLEN / 2) delta -= LAPLEN; if (delta < -LAPLEN / 2) delta += LAPLEN; r.prog += delta; r.lastRd = nd;
     ev.racer('respawn', r); if (isFocus(r)) { ev.respawn(r); ev.flash('RESPAWN', '#8a5cff'); ev.sfx('beep', 440, 0.15, 0.12); }
   }
@@ -385,11 +407,10 @@ export function createSim({ seed = 4242, events = null } = {}) {
     }
     if(sim.mode!=='expert'||!['technical','drift'].includes(td.key))vC=Math.sqrt(cornerA/Math.max(km,1e-4));
     const noise = 1 + 0.018 * Math.sin(sim.time * 0.21 + r.phA) + 0.012 * Math.sin(sim.time * 0.67 + r.phB);
+    // R6 TEST: Pure-style bounded pacing (botpace.js) replaces the fixed R5 rubber band.
     let rub = 1;
-    if (r.isAI && ref && racing) {
-      const gapSec = (ref.prog - r.prog) / 62;
-      rub = 1 + (gapSec > 0 ? clamp(gapSec / 8, 0, 1.35) * 0.06 : clamp(gapSec / 8, -1.3, 0) * 0.065);
-    }
+    if (r.isAI && racing) rub = ref ? botPaceMul(r.skill, ref.prog - r.prog, ref.prog / (LAPS * LAPLEN)) : botBaseMul(r.skill);
+    r.paceMul = rub;
     // M3: AI top pace scaled to the mode's cap (v5b AI ~= the fastest car's cap), personality relative to 93.75
     let vmax = downhillCap(gy) * PC.normal * ((P0 ? P0.vmax : 70) / 93.75) * DF.vmax * noise * rub * (PC.mode.draftOverCap ? 1 + 0.04 * r.tow : 1);
     if (r.isAI && racing) {
@@ -397,6 +418,8 @@ export function createSim({ seed = 4242, events = null } = {}) {
       if (r.aiBoostT > 0) { r.aiBoostT -= dt; r.boost = true; }
       else { r.boost = false; if (r.aiBoostCD <= 0 && vC > vmax * 1.15 && r.speed > PC.normal * 0.65) { r.aiBoostT = R(1.2, 2.2) * P0.boostUse; r.aiBoostCD = R(9, 16) / (P0.boostUse * DF.boost); } }
       if (r.boost) vmax = Math.min(vmax * 1.24, PC.boost * Math.min(1, (P0 ? P0.vmax : 70) / 93.75));
+      // No superhuman pace: a non-boosting bot never exceeds the human boost (Tier-2) cap for its personality.
+      else vmax = Math.min(vmax, downhillCap(gy) * PC.boost * Math.min(1, (P0 ? P0.vmax : 70) / 93.75) * (PC.mode.draftOverCap ? 1 + 0.04 * r.tow : 1));
     } else r.boost = false;
     if (r.surgeT > 0 && racing) { r.boost = true; vmax = Math.min(vmax * 1.24, PC.boost * Math.min(1, (P0 ? P0.vmax : 70) / 93.75)); }
     if (r.qaBoost) { r.boost = true; vmax *= 1.24; r.meter = 1; }
@@ -499,7 +522,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
       let hit = 0;
       if (rvS < 0 && ovS < ovD + 1) { const j = -rvS * 0.42 * Math.sign(gs || 1); bumpRacer(A, 0, 0, -j, 0); bumpRacer(B, 0, 0, j, 0); hit = Math.max(hit, -rvS); }
       if (rvD < 0) { const j = -rvD * 0.55 * Math.sign(gd || 1); bumpRacer(A, 0, 0, 0, -j); bumpRacer(B, 0, 0, 0, j); hit = Math.max(hit, -rvD); }
-      if ((isFocus(A) || isFocus(B)) && hit > 2) ev.bump(A, B, hit);
+      if (hit > 2) { breakDraft(A); breakDraft(B); if (isFocus(A) || isFocus(B)) ev.bump(A, B, hit); }
     }
     for (const r of all) {
       if (r.droneT > 0) r.droneT = Math.max(0, r.droneT - h);
@@ -537,7 +560,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
         bumpRacer(r, 0, 0, 0, away * Math.min(DR_GLANCE, vn * 0.08));
       }
     }
-    if (closing >= DR_MIN_HIT && !(r.droneT > 0)) { r.droneT = DR_DEBOUNCE; if (isFocus(r)) ev.droneHit(r, closing); }
+    if (closing >= DR_MIN_HIT && !(r.droneT > 0)) { r.droneT = DR_DEBOUNCE; breakDraft(r); if (isFocus(r)) ev.droneHit(r, closing); }
   }
   // ---- M8 hazards (see src/core/hazards.js; all state rides in racer fields + sim.pads, so snapshots carry it) ----
   function shieldAbsorb(r, what) {
@@ -554,7 +577,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     if (Math.abs(gs) >= LL || Math.abs(gd) >= WW || r.h >= H0 + o.h) return;
     if (r.passT > 0 || shieldAbsorb(r, 'obstacle')) return;
     const ovS = LL - Math.abs(gs), ovD = WW - Math.abs(gd), sgD = gd < 0 ? -1 : 1;
-    const away = gd === 0 ? (o.d > 0 ? -1 : 1) : -sgD;   // toward the open side
+    const away = Math.abs(gd) < 0.05 ? (o.d > 0 ? -1 : 1) : -sgD;   // toward the open side (R6 TEST: a near-centre hit no longer picks a side from float noise)
     const ai = !!r.autopilot, vS = ai ? r.speed : r.va, vD = ai ? r.dv : r.vd;
     let closing = 0;
     if (ovD < ovS) {
@@ -569,7 +592,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
         if (vD * away < g) bumpRacer(r, 0, 0, 0, away * g - vD);
       }
     }
-    if (closing >= 1.5 && !(r.obT > 0)) { r.obT = HAZ.OB_DEBOUNCE; ev.racer('obstacle', r, closing); if (isFocus(r)) ev.obstacleHit(r, closing, o); }
+    if (closing >= 1.5 && !(r.obT > 0)) { r.obT = HAZ.OB_DEBOUNCE; breakDraft(r); ev.racer('obstacle', r, closing); if (isFocus(r)) ev.obstacleHit(r, closing, o); }
   }
   // Arrow boost pads are permanent zones, granted once per racer entry. Only
   // collectible bottles/shields have a shared respawn; a rival cannot consume arrows.
@@ -584,7 +607,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
         if ((p.kind!=='B' && p.readyAt > sim.time) || (p.kind==='S' && r.powCD>0)) continue;
         if (p.kind === 'S' && r.shieldT > 0) continue;
         p.readyAt = p.kind==='B' ? 0 : sim.time + HAZ.PAD_RESPAWN; if(p.kind!=='R')r.powCD = HAZ.CLAIM_COOLDOWN;
-        if(p.kind==='R'){r.meter=Math.min(1,r.meter+HAZ.BOOST_REFILL);r.boostLock=false;}else if (p.kind === 'S') { r.shieldT = HAZ.SHIELD_TIME; r.passT = 0; } else { r.surgeT = Math.min(HAZ.SURGE_MAX,r.surgeT+HAZ.SURGE_TIME); r.meter = Math.min(1, r.meter + HAZ.BOOST_REFILL); r.boostLock = false; }
+        if(p.kind==='R'){r.meter=Math.min(1,r.meter+HAZ.CANISTER_REFILL);r.boostLock=false;}else if (p.kind === 'S') { r.shieldT = HAZ.SHIELD_TIME; r.passT = 0; } else { r.surgeT = Math.min(HAZ.SURGE_MAX,r.surgeT+HAZ.SURGE_TIME); r.meter = Math.min(1, r.meter + HAZ.BOOST_REFILL); r.boostLock = false; }
         ev.racer('pickup', r, p.kind); if (isFocus(r)) ev.pickup(r, p.kind);
         break;
       }
@@ -618,12 +641,16 @@ export function createSim({ seed = 4242, events = null } = {}) {
       if (Math.abs(o.d - r.d) < 2.0 + gs * 0.06) { inCone = true; break; }
     }
     const was = r.draftT;
-    if (inCone && r.speed > 45) r.draftT = Math.min(1.8, r.draftT + dt); else r.draftT = Math.max(0, r.draftT - dt * (r.draftT > 1.5 ? 0.6 : 2.2));
-    r.tow = clamp((r.draftT - 0.4) / 1.1, 0, 1);
+    // R6 TEST: the wake keeps building to SLIP_FULL (3 s). Pulling out after >= 1.5 s = R5 slingshot; after a full
+    // 3 s = charged slingshot that also holds full tow for SLIP_HOLD s. Contact (breakDraft) cancels both.
+    if (inCone && r.speed > 45) { r.draftT = Math.min(NITRO.SLIP_MAX, r.draftT + dt); if (was < NITRO.SLIP_FULL && r.draftT >= NITRO.SLIP_FULL && isFocus(r)) ev.slipCharged(r); }
+    else r.draftT = Math.max(0, r.draftT - dt * (r.draftT > 1.5 ? 0.6 : 2.2));
+    r.tow = r.towH > 0 ? 1 : clamp((r.draftT - 0.4) / 1.1, 0, 1);
+    const charged = !inCone && was >= NITRO.SLIP_FULL;
     if (!r.isAI) {
       if (r.tow > 0.2) earn(r, 'SLIPSTREAM', '#00f0ff', dt * BAL.slipRegen);
-      if (!inCone && was >= 1.5 && r.slingT <= 0 && !r.autopilot) { r.slingT = 0.5; r.draftT = 0; if (isFocus(r)) { ev.flash('SLINGSHOT', '#00f0ff'); ev.sfx('whoosh'); ev.kick(6); } }
-    } else if (!inCone && was >= 1.5) { r.speed += 6; r.draftT = 0; }   // (Assisted: clipped by the AI ceiling next step)
+      if (!inCone && was >= NITRO.SLIP_SHORT && r.slingT <= 0 && !r.autopilot) { r.slingT = 0.5; r.draftT = 0; if (charged) r.towH = NITRO.SLIP_HOLD; if (isFocus(r)) { ev.flash(charged ? 'SLINGSHOT · 3s' : 'SLINGSHOT', '#00f0ff'); ev.sfx('whoosh'); ev.kick(charged ? 8 : 6); } }
+    } else if (!inCone && was >= NITRO.SLIP_SHORT) { r.speed += 6; r.draftT = 0; if (charged) r.towH = NITRO.SLIP_HOLD; }   // (Assisted: clipped by the AI ceiling next step)
   }
   function checkLaps(r, h) {
     const nd = rdist(r.path, r.s);
@@ -735,6 +762,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
       updateCatchup(sim);
       for (const r of sim.racers) { if (r.crashed > 0) continue; r.autopilot ? stepAI(r, h) : stepPlayer(r, h); }
       if (sim.hazards) hazardTimers(h);
+      for (const r of sim.racers) if (!r.crashed) nitroTimers(r, h);
       collideRacers(h);
       if (sim.hazards) claimPads();
       combat.step(h);

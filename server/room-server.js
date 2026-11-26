@@ -149,7 +149,7 @@ export class RoomServer {
       if (!ok || !ok.ok) return this.send(conn, { t: 'error', error: (ok && ok.error) || 'capacity' });
     }
     const seed = new Uint32Array(1); this.random(seed);
-    const r = Room.start(this.room, c.id, this.t.now(), seed[0] || 1, this.cfg.countdownMs);
+    const r = Room.start(this.room, c.id, this.t.now(), this.cfg.fixedSeed || seed[0] || 1, this.cfg.countdownMs);   // fixedSeed: test-only room option
     if (!r.ok) return this.send(conn, { t: 'error', error: r.error });
     this.beginCountdown(); this.broadcastLobby(); this.save();
   }
@@ -160,6 +160,7 @@ export class RoomServer {
     sim.weapons = !!R.weapons && !!this.cfg.weaponsAllowed; sim.weaponSlice = this.cfg.weaponSlice;
     sim.hazards = true;   // M8: obstacles + server-owned shield/self-boost pads (src/core/hazards.js)
     sim.addSeats(R.seats.map(s => ({ id: s.id, kind: s.kind, name: s.name, pers: s.pers, carMods: CARS[s.car] ? CARS[s.car].mods : null })), null);
+    if (this.cfg.noTraffic) sim.drones.length = 0;   // test-only room option (tests/net/contested.test.mjs); never set by the Worker or local server defaults
     for (const r of sim.racers) if (!r.isAI) r.wallLim = 1.2;
     this.inputs.clear(); for(const c of this.conns.values())c.weaponCursor=0;
     for (const s of R.seats) if (s.kind === 'human') this.inputs.set(s.id, { buf: new Map(), next: 0, last: ZERO_FRAME, lastAt: 0, starve: 0, skipped: 0, maxQ: 0, early: [] });

@@ -28,6 +28,14 @@ html,body{width:100%;height:100%;overflow:hidden;background:#05030c;color:#e8f6f
 #boost i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--p),var(--m));box-shadow:0 0 14px var(--m);transition:width .08s}
 #boost.on i{background:linear-gradient(90deg,#ff9a3c,#fff);box-shadow:0 0 18px #ff9a3c}
 #boost.full{border-color:#fff;box-shadow:0 0 14px rgba(255,43,214,.7)}
+/* R6 TEST nitro tiers: bar colour by tier, violet Perfect, and the last-20 % perfect window notch while burning */
+#boost::after{content:'';position:absolute;left:20%;top:-3px;bottom:-3px;width:2px;background:rgba(255,255,255,.28)}
+#boost.on[data-tier="1"] i{background:linear-gradient(90deg,#3c9aff,#bfe6ff);box-shadow:0 0 16px #3c9aff}
+#boost.on[data-tier="2"] i{background:linear-gradient(90deg,#ff9a3c,#fff);box-shadow:0 0 18px #ff9a3c}
+#boost.on[data-tier="3"] i{background:linear-gradient(90deg,#ff3c3c,#ffd27a);box-shadow:0 0 22px #ff4d2e}
+#boost.on[data-tier="p"] i{background:linear-gradient(90deg,#b14dff,#fff);box-shadow:0 0 26px #c77dff}
+#boost.pz{border-color:#ffe36b;box-shadow:0 0 16px rgba(255,227,107,.8)}
+#boost.pz::after{background:#ffe36b;width:3px}
 #blbl{position:absolute;right:250px;bottom:5px;font-family:Orbitron;font-size:9px;letter-spacing:.25em;color:var(--m)}
 #draft{position:absolute;right:30px;bottom:26px;width:150px;height:5px;background:rgba(0,240,255,.12);transform:skewX(-22deg);opacity:0;transition:opacity .2s}
 #draft.on{opacity:1}

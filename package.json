@@ -22,6 +22,8 @@
     "test:mp": "vite build --mode test --outDir dist-test && node tests/e2e/mp-run.mjs",
     "test:worker": "vite build && node --test --test-concurrency=1 tests/worker/wrangler.test.mjs",
     "test:xo": "node tests/e2e/xo-run.mjs",
+    "test:soak": "node scripts/soak-r6t.mjs",
+    "test:feel": "node tests/e2e/r6t-feel.mjs",
     "check:deploy": "node scripts/check-deploy.mjs",
     "backend:dry-run": "sh scripts/deploy-backend.sh staging"
   },

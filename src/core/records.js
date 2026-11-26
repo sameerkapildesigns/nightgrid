@@ -20,7 +20,11 @@ export const MAX_LAP_SECONDS = 3600;
 // (k.split('~')[0].endsWith('_' + MAPKEY)) still matches. Bit 4 (night) stays cosmetic: it shares the day record.
 export const R4_LAYOUT_REV = 'r4';
 // R5 speed/boost physics changes every map. Preserve all older keys but never compare them.
-export const LAYOUT_REV = Object.freeze({ velocity: 'r5', technical: 'r5', legacy: 'r5', casino: 'r5', summit: 'r5', drift: 'r5' });
+// R6 TEST candidate: tiered nitro, new earn rules and new Velocity/Shinrai/Casino/Summit air change every map's
+// physics (Kage/Legacy geometry is unchanged, their physics is not), so every map gets the 'r6t' revision. R5 and
+// older keys stay in storage untouched: never read for r6t records, never overwritten, never deleted.
+export const R5_LAYOUT_REV = Object.freeze({ velocity: 'r5', technical: 'r5', legacy: 'r5', casino: 'r5', summit: 'r5', drift: 'r5' });
+export const LAYOUT_REV = Object.freeze({ velocity: 'r6t', technical: 'r6t', legacy: 'r6t', casino: 'r6t', summit: 'r6t', drift: 'r6t' });
 const modePart = mode => (mode === 'assisted' ? 'assisted' : 'expert');
 const variantPart = vr => (vr & 3 ? '~' + (vr & 1 ? 'm' : '') + (vr & 2 ? 'r' : '') : '');
 export function recordKey(mode, map, vr = 0) {

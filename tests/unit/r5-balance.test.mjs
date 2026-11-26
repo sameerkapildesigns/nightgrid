@@ -21,6 +21,6 @@ test('stacked surge, tow, solo assist and overspeed cannot exceed the shared abs
  const s=createSim({seed:1});s.setTrack('velocity');s.addSeats([{id:'p',kind:'human'}],'p');s.drones=[];s.startRace();const p=s.player;
  for(let i=0;i<600;i++){Object.assign(p,{s:400,va:170,vd:30,speed:173,tow:1,slingT:1,surgeT:2,catchMul:1.3});s.input.up=1;s.input.boost=1;s.step(1/120);assert.ok(p.speed<=140+1e-9);assert.ok(Number.isFinite(p.s));}
 });
-test('all R5 records isolate previous R4 and R4.1 physics without deleting storage',()=>{
- const mem=memoryStorage();const st=createRecordStore(mem,{lapLenOf:()=>5400});for(const map of MAP_KEYS){for(const rev of ['r4','r41'])mem.setItem(RECORD_PREFIX+`m3_expert_${rev}_${map}`,'90');assert.equal(st.get(recordKey('expert',map)),Infinity);for(const rev of ['r4','r41'])assert.equal(mem.getItem(RECORD_PREFIX+`m3_expert_${rev}_${map}`),'90');assert.equal(recordKey('expert',map),`m3_expert_r5_${map}`);}
+test('R6 TEST records isolate previous R4, R4.1 and R5 physics without deleting storage',()=>{
+ const mem=memoryStorage();const st=createRecordStore(mem,{lapLenOf:()=>5400});for(const map of MAP_KEYS){for(const rev of ['r4','r41','r5'])mem.setItem(RECORD_PREFIX+`m3_expert_${rev}_${map}`,'90');assert.equal(st.get(recordKey('expert',map)),Infinity);for(const rev of ['r4','r41','r5'])assert.equal(mem.getItem(RECORD_PREFIX+`m3_expert_${rev}_${map}`),'90');assert.equal(recordKey('expert',map),`m3_expert_r6t_${map}`);}
 });

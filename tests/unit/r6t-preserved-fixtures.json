@@ -1,0 +1,16 @@
+{
+ "base": "6e94792969a159996c126959017465598d04352e",
+ "what": "sha256 of buildTrackData(technical|legacy, every valid variant): MAIN/BR P,U,W,WL,WR,KG,KN,tag,sec, ramps, rampZones, fork, laps, buildHazards obstacles+pads; numbers rounded 1e-6",
+ "hashes": {
+  "technical~0": "3d36db2c9a5ebff8a4841d5f8bf3c49f5ceeacdefc870b8d9a6d07ba9ea6a78e",
+  "technical~1": "f5d50ce21b5206f2ea774b8d29b201d57c97150bff1aca5d0e67cb8e1e5e55b1",
+  "technical~2": "d69cb817dcb6b4463ff9aef515fb37ed48e2d6a0efae778e1ca28be7b4594867",
+  "technical~3": "d67a531d2f3ff84d4217ac262b0705a3441c2f6ffb4afddf9b51d529c92e0838",
+  "technical~4": "3d36db2c9a5ebff8a4841d5f8bf3c49f5ceeacdefc870b8d9a6d07ba9ea6a78e",
+  "technical~5": "f5d50ce21b5206f2ea774b8d29b201d57c97150bff1aca5d0e67cb8e1e5e55b1",
+  "technical~6": "d69cb817dcb6b4463ff9aef515fb37ed48e2d6a0efae778e1ca28be7b4594867",
+  "technical~7": "d67a531d2f3ff84d4217ac262b0705a3441c2f6ffb4afddf9b51d529c92e0838",
+  "legacy~0": "1957d026096bccca69db7388488c0bebcf0b3b0c7d6c8a31c567ac0636b67ef2",
+  "legacy~4": "1957d026096bccca69db7388488c0bebcf0b3b0c7d6c8a31c567ac0636b67ef2"
+ }
+}
