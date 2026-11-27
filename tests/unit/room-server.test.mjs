@@ -188,3 +188,22 @@ test('input after the race has finished is ignored silently (no time-ahead error
   const n0 = h.all('error').length; for (let i = 0; i < 10; i++) msg(S, h, { t: 'in', q: 100000 + i * 24, f: Array(24).fill(UP) });
   assert.equal(h.all('error').length, n0); assert.equal(S.stats.rejected['time-ahead'] || 0, 0);
 });
+test('R7 room catch-up: server enables it, the trailing human\'s own snapshot carries the schedule, results flag the assist honestly', () => {
+  const { S, run, cs: [a, b] } = startRace(S => [player(S, 'A'), player(S, 'B')], { cfg: { maxRaceMs: 40000 } });
+  assert.equal(a.last('race').snap.roomCatchup, true, 'race message tells the predictor');
+  const fa = feeder(S, a, () => UP), fb = feeder(S, b, () => ZERO_FRAME);   // B sits on the grid: falls far behind
+  run(4500); for (let i = 0; i < 600 && S.room.phase === 'race'; i++) { fa.tick(S.step); fb.tick(S.step); run(50); }
+  const sb = b.last('s');
+  assert.ok(Array.isArray(sb.me.cuQ) && sb.me.cuQ.length >= 10, 'schedule in the owner\'s state'); assert.ok(sb.me.catchMul > 1, 'trailing human assisted ' + sb.me.catchMul);
+  assert.equal(a.last('s').me.catchMul, 1, 'leader never assisted'); assert.ok(a.last('s').me.cuQ.every(([, t]) => t === 1));
+  run(12000); const res = a.last('results'); assert.ok(res, 'race ended at the time cap');
+  const rowA = res.order.find(o => o.id === 'p1'), rowB = res.order.find(o => o.id === 'p2');
+  assert.equal(rowB.assisted, true); assert.equal(rowA.assisted, false);
+  assert.ok(Array.isArray(rowA.lv) && rowA.lv.length === rowA.laps.length && rowA.lv.every(v => v === 1), 'leader laps valid');
+});
+test('R7 room catch-up can be switched off by server config (then nobody gets it)', () => {
+  const { S, run, cs: [a, b] } = startRace(S => [player(S, 'A'), player(S, 'B')], { cfg: { roomCatchup: false } });
+  const fa = feeder(S, a, () => UP), fb = feeder(S, b, () => ZERO_FRAME);
+  run(4500); for (let i = 0; i < 400; i++) { fa.tick(S.step); fb.tick(S.step); run(50); }
+  assert.equal(a.last('race').snap.roomCatchup, false); assert.equal(b.last('s').me.catchMul, 1); assert.equal(b.last('s').me.cuQ, undefined);
+});

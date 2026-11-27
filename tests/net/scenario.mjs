@@ -24,7 +24,7 @@ const pct = (a, p) => { if (!a.length) return null; const s = a.slice().sort((x,
 export const summarize = a => ({ n: a.length, median: pct(a, 0.5), p95: pct(a, 0.95), max: a.length ? Math.max(...a) : null });
 
 export async function scenario({ humans = 2, bots = 0, map = 'velocity', mode = 'assisted', lagMs = 0, jitterMs = 0, raceSeconds = 20, full = false,
-  outageAtS = null, outageMs = 500, disconnectAtS = null, reconnect = true, server = null, room = {}, log = false, onFrame = null } = {}) {
+  outageAtS = null, outageMs = 500, disconnectAtS = null, reconnect = true, server = null, room = {}, log = false, onFrame = null, drivers = null } = {}) {
   const srv = server || await startLocalServer({ port: 0, netsim: true, lagMs, jitterMs, log, room: { countdownMs: 2500, ...room } });
   if (server) srv.setNet({ lagMs, jitterMs });
   const res = await fetch(srv.url + '/api/rooms', { method: 'POST' }).then(r => r.json());
@@ -33,7 +33,7 @@ export async function scenario({ humans = 2, bots = 0, map = 'velocity', mode = 
   for (let i = 0; i < humans; i++) {
     const c = new NetClient({ wsUrl: srv.url.replace('http', 'ws'), WebSocketImpl: WebSocket, now: pnow, build: srv.build, name: 'H' + (i + 1),
       onEvent: (t, m) => { evs.push([i, t, m && (m.error || m.reason || '')]); } });
-    c.drive = driver(i); c.connect(res.code); clients.push(c);
+    c.drive = drivers ? drivers(i) : driver(i); c.connect(res.code); clients.push(c);
     await waitFor(() => c.you, 5000, 'welcome');
   }
   const host = clients[0];
@@ -62,6 +62,7 @@ export async function scenario({ humans = 2, bots = 0, map = 'velocity', mode = 
   const roomSrv = srv.rooms.get(res.code);
   const st = roomSrv ? roomSrv.stats : null;
   const out = { humans, bots, map, mode, lagMs, jitterMs, elapsedS: +((pnow() - t0) / 1000).toFixed(1), clients: clients.map(c => clientStats(c)), server: st && serverStats(st), events: evs.filter(e => e[1] !== 'snap' && e[1] !== 'lobby') };
+  out.resultRows = clients.map(c => c.results ? c.results.order : null);
   out.results = clients.map(c => c.results ? c.results.order.map(o => `${o.pos}:${o.id}:${o.time}`).join(' ') : null);
   if (roomSrv) out.authoritative = roomSrv.sim ? roomSrv.sim.racers.map(r => ({ id: r.id, lap: r.lap, prog: +r.prog.toFixed(1), finished: r.finished })) : null;
   out.clientViews = clients.map(c => c.race && c.race.last ? c.race.last.a.map(a => [a[0], a[7], a[8]]) : null);

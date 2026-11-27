@@ -8,6 +8,8 @@ import { createMusic } from './music.js';
 import {attachBoostFlames,updateBoostFlames} from './boost-flames.js';
 import { ambientGains, engineGains } from './audio-mix.js';
 import { QUALITY, qualityLimits, qualitySample } from './quality.js';
+import { FEEL, airCamera, springStep, shadowLook, glowFade, newCarFeel, stepCarFeel, airLeft, airPitch, trickPrompt, landCopy, earnCopy, takeSessionHint, nextLipAhead } from './airfeel.js';   // R7 TEST jump feel
+import { buildRampMarkers, updateRampMarkers } from './env/ramp-markers.js';   // R7 TEST ramp readability
 // NIGHTGRID client: rendering, world building, car models, garage, FX, HUD, audio, input,
 // cinematics. Moved from v5b game.html; simulation rules live in ../core (pure modules).
 import * as THREE from 'three';
@@ -178,6 +180,7 @@ scene.add(sky);
 // M8-ENV HOOK H3: per-map theme (fog/background colour, sky dome, hemi/moon tint, rain tint). Fog DENSITY unchanged.
 let THEME = themeFor('velocity');
 let SPEED_DRESS = null;   // R6 TEST speed dressing group (env/speed-dressing.js)
+let RAMP_MK = null;       // R7 TEST ramp markers group (env/ramp-markers.js)
 function applyTheme(key) {
   THEME = themeFor(key, variantMask);
   FOGC.copy(THEME.fog); scene.fog.color.copy(THEME.fog); scene.background.copy(THEME.fog);
@@ -727,6 +730,7 @@ function buildCity() {
   mk(signsV, SIGN_V, true); mk(signsH, SIGN_H, false);
   buildCircuitLandmarks(ENVCTX,WORLD);
   SPEED_DRESS=buildSpeedDressing({THEME,MAIN,TD},WORLD);   // R6 TEST: arch gates, inversion telegraphs, ramp chevrons (visual only)
+  RAMP_MK=buildRampMarkers({TD},WORLD);   // R7 TEST: runway lights, big chevrons, striped lip, pylons, JUMP gate (visual only)
   buildSkyline(ENVCTX, WORLD, ENVANN);   // M8-ENV HOOK H7: themed crowns / landmarks / harbour kit
   const GT = THEME.ground;   // M8-ENV HOOK H8: themed ground (grid colours, base colour, gloss)
   const gtex = canvasTex(256, 256, g => { g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256); g.fillStyle = GT.grid1; g.fillRect(0, 0, 256, 2); g.fillRect(0, 0, 2, 256); g.fillStyle = GT.grid2; g.fillRect(0, 128, 256, 1); g.fillRect(128, 0, 1, 256); });
@@ -1329,6 +1333,18 @@ const AU = {
     const g = c.createGain(); this.env(g, t, 0.005, vol, dur); o.connect(f); f.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
   },
   chime() { [0, 4, 7, 12].forEach((n, k) => setTimeout(() => this.beep(880 * Math.pow(2, n / 12), 0.25, 0.12), k * 70)); },
+  // R7 TEST: trick payoff (bright rising triad + sparkle; double goes an octave further) and a heavy landing slam
+  trick(rolls = 1) {
+    const c = this.ctx; if (!c) return; const t = c.currentTime, notes = rolls >= 2 ? [0, 4, 7, 12, 16, 19] : [0, 4, 7, 12];
+    notes.forEach((n, k) => { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = 660 * Math.pow(2, n / 12); const g = c.createGain(); this.env(g, t + k * 0.055, 0.008, 0.13, 0.32); o.connect(g); g.connect(this.master); o.start(t + k * 0.055); o.stop(t + k * 0.055 + 0.4); });
+    this.noiseHit(t + 0.05, 'highpass', 4000, 9000, 0.5, 0.16);
+  },
+  slam(x) {
+    const c = this.ctx; if (!c) return; const t = c.currentTime; x = clamp(x, 0.2, 1);
+    const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(78, t); o.frequency.exponentialRampToValueAtTime(32, t + 0.3);
+    const g = c.createGain(); this.env(g, t, 0.004, 0.6 * x, 0.36); o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.45);
+    this.noiseHit(t, 'lowpass', 600, 140, 0.28, 0.35 * x);
+  },
   weaponWarning(){const c=this.ctx;if(!c)return;const t=c.currentTime,o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(720,t);o.frequency.linearRampToValueAtTime(940,t+.09);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.028,t+.015);g.gain.exponentialRampToValueAtTime(.0001,t+.13);o.connect(g);g.connect(this.master);o.start(t);o.stop(t+.15);},
   crash() { const c = this.ctx; if (!c) return; const t = c.currentTime; this.thud(1); this.noiseHit(t, 'lowpass', 2500, 120, 1.4, 0.8, 0.7); },
   setAmbient(on) { SETTINGS.ambient = !!on; saveSettings(); if (!this.ctx) return; const a = ambientGains(!!on), t = this.ctx.currentTime; this.humG.gain.setTargetAtTime(a.hum, t, 0.2); this.rainG.gain.setTargetAtTime(a.rain, t, 0.2); },
@@ -1579,10 +1595,11 @@ function buildCar(k, liv, mode, isPlayer = false) {
   // soft contact shadow + subtle underglow (kept low: it washed out the body in v3)
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.25, L * 1.08), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: ship ? 0.7 : 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = -H0 + 0.03; root.add(shadow);
+  shadow.updateMatrix(); shadow.matrixAutoUpdate = false; shadow.userData.op = shadow.material.opacity; shadow.userData.w = W * 1.25; shadow.userData.l = L * 1.08;   // R7: placed on the road each frame (updateVisual)
   const ug = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.7, L * 1.3), new THREE.MeshBasicMaterial({ map: radialTex, color: neonC.clone().multiplyScalar(race ? 0.32 : 0.16), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
-  ug.rotation.x = -Math.PI / 2; ug.position.y = -H0 + 0.04; root.add(ug);
+  ug.rotation.x = -Math.PI / 2; ug.position.y = -H0 + 0.04; root.add(ug); ug.updateMatrix(); ug.matrixAutoUpdate = false; ug.userData.ground = true;   // R7: glow pool placed on the road too
   if (isPlayer && race) { const light = new THREE.PointLight(neonC, 10, 9, 2); light.position.set(0, -0.55, 0); root.add(light); }
-  return { root, body, norm, ug, wheels, emitters, tails, mixer, kind: C.kind, neonA: neonC, key: k, cfg: C, tris: Math.round(tris), fallback: false, scale: s, halfW: Math.min(W / 2, 1.45), halfL: L / 2, surf: {}, groundY: y0 + 0.08, dims: { W, L, H: Hm } };
+  return { root, body, norm, ug, shadow, wheels, emitters, tails, mixer, kind: C.kind, neonA: neonC, key: k, cfg: C, tris: Math.round(tris), fallback: false, scale: s, halfW: Math.min(W / 2, 1.45), halfL: L / 2, surf: {}, groundY: y0 + 0.08, dims: { W, L, H: Hm } };
 }
 const shadowTex = canvasTex(128, 256, (g, w, h) => {
   g.save(); g.translate(w / 2, h / 2); g.scale(1, h / w);
@@ -1936,8 +1953,9 @@ sim.events = {
   ...nitroEvents(() => player),
   weaponPickup: (r,kind) => {if(r===player){cpFlash(['','MISSILE ARMED','MINE ARMED','EMP ARMED'][kind]||'WEAPON ARMED');AU.chime();}},
   weaponEvent: e => {if(!['hit','blocked'].includes(e.result))return;if(e.victim===player.id)cpFlash(e.result==='blocked'?'SHIELD BLOCKED':e.kind===3?'EMP · BOOST LOCKED':e.kind===2?'MINE HIT':'MISSILE HIT');else if(e.owner===player.id&&e.result==='hit')cpFlash('HIT');},
-  earn: (txt, col) => earnPopup(txt, col),
-  flash, cp: cpFlash,
+  earn: (txt, col) => { earnPopup(txt, col); airEarn(txt); },
+  flash, cp: h => { cpFlash(h); airCp(h); },
+  racer: (kind, r, info) => airRacerEvent(kind, r, info),   // R7: exact landing info for the trick copy
   sfx: (name, ...a) => { if (typeof AU[name] === 'function') AU[name](...a); },
   shake: x => { CC.shake += x; }, kick: x => { CC.kick += x; },
   wallHit: (r, vn, s, Rw) => onWallHit(vn, s, Rw),
@@ -1992,7 +2010,7 @@ function chaseTarget(dt, snap, outPos, outLook, outUp) {
   if(branchBehind)dc-=OFF;
   const wl = f.path === BR ? WB + 2 : MAIN.WL[f.i] + 0.6, wr = f.path === BR ? WB + 2 : MAIN.WR[f.i] + 0.6;
   dc = clamp(dc + f.off, -wl, wr);
-  let hc = r.h + CC.h;
+  let hc = camFollowH(r, dt, snap) + CC.h;   // R7: lagged in the air on authored jumps, settles after landing
   if (f.path === MAIN && (MAIN.tag[f.i] & TRK.TUNNEL)) hc = Math.min(hc, 6.8);
   outPos.copy(f.P).addScaledVector(f.R, dc).addScaledVector(f.U, hc);
   outLook.copy(r.world).addScaledVector(r.F, 6).addScaledVector(r.Uw, 0.55);
@@ -2035,9 +2053,116 @@ function flameLevel(r) {
   return r === player ? { tier: powerTier(r), perfect: !!r.nPf, burst: r.lbT > 0 } : { tier: r.boost ? 2 : 0, perfect: false, burst: false };
 }
 const _tp = new V3(), _fv = mkF(), _L = new V3(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _mb = new THREE.Matrix4(), _eb = new THREE.Euler();
+
+/* ---------- R7 TEST jump feel (presentation only; see airfeel.js) ---------- */
+const _sgP = new V3(), _sgS = new V3(), _sgQ = new THREE.Quaternion(), _sgM = new THREE.Matrix4(), _sgI = new THREE.Matrix4(), _sgL = new V3();
+const _qRx = new THREE.Quaternion().setFromAxisAngle(new V3(1, 0, 0), -Math.PI / 2), _qYaw = new THREE.Quaternion(), _zAx = new V3(0, 0, 1);
+// The contact shadow lives on the road: ground point under the car, road-aligned heading, no trick roll / pitch.
+function placeShadow(r, sh) {
+  const S = sh.shadow, L = shadowLook(Math.max(0, r.h - H0), r.tk || 0, !!r.tkS);
+  S.visible = true; if (sh.ug) sh.ug.visible = true;
+  _sgP.copy(r.world).addScaledVector(r.Uw, -(r.h - 0.03));
+  _sgL.crossVectors(r.Uw, r.F).normalize(); _sgM.makeBasis(_sgL, r.Uw, r.F); _sgQ.setFromRotationMatrix(_sgM).multiply(_qRx);
+  if (L.yaw) _sgQ.multiply(_qYaw.setFromAxisAngle(_zAx, L.yaw));
+  _sgS.set(L.sx, L.sz, 1);
+  _sgM.compose(_sgP, _sgQ, _sgS);
+  _sgI.copy(sh.root.matrixWorld).invert();
+  S.matrix.copy(_sgI).multiply(_sgM); S.matrixWorldNeedsUpdate = true;
+  S.material.opacity = S.userData.op * L.opacity;
+  const G = sh.ug; if (G && G.userData.ground) {   // underglow pool: same ground placement, fades with height
+    const gf = glowFade(Math.max(0, r.h - H0)); _sgS.set(L.sx / L.sz * gf.grow, gf.grow, 1); _sgP.addScaledVector(r.Uw, 0.01);
+    _sgM.compose(_sgP, _sgQ, _sgS); G.matrix.copy(_sgI).multiply(_sgM); G.matrixWorldNeedsUpdate = true; G.material.opacity *= gf.opacity;
+  }
+}
+const DUST_A = new THREE.Color(0.5, 0.58, 0.78), DUST_B = new THREE.Color(0.85, 0.8, 0.62);
+const AIRUI = { j: false, launchT: 0, hinted: false, hintT: 0, pend: null, landWall: -1e9, key: '', ring: null, ringT: 1, ringK: 0 };
+const CAMF = { x: 0, v: 0, init: false, settling: false };
+// Landing dust + thump for any car near the camera; camera settle, slam and ground ring for the own car.
+function carFeelEvent(r, ev) {
+  if (ev.kind !== 'land' || state === 'title') return;
+  const authored = !!(r.cf && r.cf.aj), me = r === player && authored, k = ev.k; if (r.cf) r.cf.aj = 0;
+  if (me) { CAMF.v -= airCamera(SETTINGS.comfort, REDUCED).landKick * k; if (k > 0.3) AU.slam(k); }   // own car, authored ramp only
+  if (k < FEEL.DUST_MIN || r.world.distanceToSquared(camera.position) > 170 * 170) return;
+  const lite = qualityMode === 'battery', n = Math.round((lite ? 6 : 12) + (lite ? 10 : 26) * k);
+  _sgP.copy(r.world).addScaledVector(r.Uw, -(r.h - 0.15)); _sgL.crossVectors(r.Uw, r.F).normalize();
+  const vx = r.wvel ? r.wvel.x * 0.3 : 0, vy = r.wvel ? r.wvel.y * 0.3 : 0, vz = r.wvel ? r.wvel.z * 0.3 : 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, sp = R(3, 8) * (0.6 + k), ca = Math.cos(a) * sp, sa = Math.sin(a) * sp, up = R(0.4, 2.2);
+    spark(_sgP.x, _sgP.y, _sgP.z, vx + _sgL.x * ca + r.F.x * sa + r.Uw.x * up, vy + _sgL.y * ca + r.F.y * sa + r.Uw.y * up, vz + _sgL.z * ca + r.F.z * sa + r.Uw.z * up, i % 3 ? DUST_A : DUST_B, R(0.35, 0.8), 3);
+  }
+  if (k > 0.45) for (let i = 0; i < 10; i++) spark(_sgP.x, _sgP.y, _sgP.z, vx + R(-6, 6), vy + R(1, 5), vz + R(-6, 6), SPARK_HOT, R(0.2, 0.5));
+  if (me && !lite) { const g = landRing(); g.position.copy(_sgP).addScaledVector(r.Uw, -0.1); _sgM.makeBasis(_sgL, r.Uw, r.F); g.quaternion.setFromRotationMatrix(_sgM).multiply(_qRx); g.material.color.copy(r.ship ? r.ship.neonA : SPARK_CY); AIRUI.ringT = 0; AIRUI.ringK = k; }
+}
+function landRing() {
+  if (AIRUI.ring) return AIRUI.ring;
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+  m.renderOrder = 2; m.frustumCulled = false; scene.add(m); return (AIRUI.ring = m);
+}
+function updateLandRing(dt) {
+  const g = AIRUI.ring; if (!g) return;
+  AIRUI.ringT = Math.min(1, AIRUI.ringT + dt / 0.45); const t = AIRUI.ringT, sc = 1.5 + (4 + 5 * AIRUI.ringK) * (1 - (1 - t) * (1 - t));
+  g.scale.setScalar(sc); g.material.opacity = t >= 1 ? 0 : (1 - t) * (0.5 + 0.6 * AIRUI.ringK); g.visible = t < 1;
+}
+// Chase height follows the car with a short lag on authored jumps only (Kage / Legacy have none, so their camera is
+// unchanged), then settles after touchdown. Grounded and not settling: exactly the R6 rigid follow.
+function camFollowH(r, dt, snap) {
+  const AC = airCamera(SETTINGS.comfort, REDUCED), air = !!r.jump;
+  if (snap || !CAMF.init || Math.abs(r.h - CAMF.x) > 12 || r.crashed > 0) { CAMF.x = r.h; CAMF.v = 0; CAMF.init = true; CAMF.settling = false; return r.h; }
+  if (air) { springStep(CAMF, r.h, AC.wAir, 1, dt); CAMF.settling = true; }
+  else if (CAMF.settling) { springStep(CAMF, r.h, AC.wGround, AC.zeta, dt); if (Math.abs(CAMF.x - r.h) < 0.02 && Math.abs(CAMF.v) < 0.05) CAMF.settling = false; }
+  if (!CAMF.settling) { CAMF.x = r.h; CAMF.v = 0; return r.h; }
+  const lo = r.h - (air ? AC.lagBelow : AC.maxBelow), hi = r.h + AC.maxAbove;
+  if (CAMF.x < lo) { CAMF.x = lo; CAMF.v = Math.max(CAMF.v, 0); } else if (CAMF.x > hi) { CAMF.x = hi; CAMF.v = Math.min(CAMF.v, 0); }
+  return CAMF.x;
+}
+// Sim -> reward copy. Single player: the exact 'land' racer event. Rooms: the worker forwards only earn/cp text.
+function airRacerEvent(kind, r, info) {
+  if (r !== player || kind !== 'land') return;
+  AIRUI.landWall = performance.now(); const c = landCopy(info, !!r.tkS); if (c) AIRUI.pend = { ...c, rolls: info.rolls | 0 };
+}
+function airEarn(t) { if (performance.now() - AIRUI.landWall < 300) return; const c = earnCopy(t); if (c) { AIRUI.pend = { ...c, rolls: t === 'DOUBLE TRICK' ? 2 : t === 'CLEAN LANDING' ? 0 : 1 }; AIRUI.landWall = performance.now(); } }
+function airCp(h) { if (typeof h === 'string' && h.includes('MESSY') && performance.now() - AIRUI.landWall > 300) { AIRUI.pend = { ...landCopy({ open: true }), rolls: 0 }; AIRUI.landWall = performance.now(); } }
+const TONE = { great: '#7dff4a', ok: '#bff4ff', bad: '#ff8a5c' };
+function presentLanding(c) {
+  if (c.title) flash(c.title, TONE[c.tone]);
+  if (c.sub) cpFlash(c.tone === 'great' ? `<span class="trickpay">${c.sub}</span>` : c.sub);
+  if (c.tone !== 'great') return;
+  AU.trick(c.rolls || 1);
+  $('boost').animate([{ transform: 'skewX(-22deg) scale(1.14,1.6)', filter: 'brightness(2.8)' }, { transform: 'skewX(-22deg) scale(1,1)', filter: 'brightness(1)' }], { duration: 620, easing: 'cubic-bezier(.2,1.4,.4,1)' });
+  boostGainCue();
+  const w = player.world, col = new THREE.Color(0.5, 1.6, 0.35);
+  for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2; spark(w.x, w.y + 0.6, w.z, Math.cos(a) * R(7, 11), R(1, 5), Math.sin(a) * R(7, 11), i % 2 ? col : SPARK_HOT, R(0.35, 0.7), 4); }
+}
+// On-screen trick prompt (what the button does right now) + the one-time "ramp ahead" hint per session.
+function updateTrickPrompt(dt) {
+  const el = $('trick'); if (!el) return;
+  let p = null;
+  const live = state === 'race' && !paused && player && !(player.crashed > 0) && !player.autopilot && !player.finished;
+  const j = live && !!player.jump;
+  if (j && !AIRUI.j) AIRUI.launchT = 0;
+  AIRUI.j = j;
+  if (j) {
+    AIRUI.launchT += dt; AIRUI.hintT = 0;
+    const steer = (+keys.right || 0) - (+keys.left || 0);
+    p = trickPrompt(player, airLeft(player, TD, H0, !MP.race, AIRUI.launchT), { touch: TOUCH, steer });
+    if (p && p.state === 'late' && AIRUI.launchT > 0.9) p = null;
+  } else if (live) {
+    if (!AIRUI.hinted && player.path === MAIN && player.speed > FEEL.HINT_MIN_V && TD && TD.airRamps && TD.airRamps.length && nextLipAhead(TD.airRamps, player.s, MAIN.L) < FEEL.HINT_AHEAD) {
+      AIRUI.hinted = true; let ss = null; try { ss = window.sessionStorage; } catch (e) { }
+      if (takeSessionHint(ss)) AIRUI.hintT = 3.2;
+    }
+    if (AIRUI.hintT > 0) { AIRUI.hintT -= dt; const k = TOUCH ? 'BRAKE' : 'X'; p = { state: 'hint', key: k, title: 'RAMP AHEAD', sub: `tap ${k} in the air to barrel roll · steer picks the side`, side: 0 }; }
+  } else AIRUI.hintT = 0;
+  const key = p ? `${p.state}|${p.key}|${p.title}|${p.sub}|${p.side}` : '';
+  if (key === AIRUI.key) return; AIRUI.key = key;
+  if (!p) { el.className = 'hide'; return; }
+  el.className = 'tk-' + p.state;
+  el.innerHTML = `<div class="tkRow"><b class="tkKey">${p.key}</b><span class="tkTitle">${p.title}</span></div><small>${p.sub}</small>`;
+}
 function updateVisual(r, dt) {
   const sh = r.ship;
   if (r.crashed > 0) {
+    if (sh.shadow) sh.shadow.visible = false; if (sh.ug && sh.ug.userData.ground) sh.ug.visible = false; if (r.cf) stepCarFeel(r.cf, r.h, H0, dt, true);   // R7: no road shadow while tumbling
     r.world.addScaledVector(r.crashVel, dt); r.crashVel.y -= 22 * dt;
     sh.root.position.copy(r.world);
     sh.root.rotation.x += r.crashSpin.x * dt; sh.root.rotation.y += r.crashSpin.y * dt; sh.root.rotation.z += r.crashSpin.z * dt;
@@ -2054,11 +2179,17 @@ function updateVisual(r, dt) {
   const car = !sh.fallback && sh.kind === 'car';
   if (sh.mixer) sh.mixer.update(dt);
   const rollT = bodyLean(r, car);
-  const pitchT = ((r.autopilot ? 0 : -r.acc * 0.0022) + r.vh * 0.02) * (car ? 0.6 : 1);
-  r.roll = lerp(r.roll, rollT, damp(8, dt)); r.pitch = lerp(r.pitch, pitchT, damp(8, dt));
-  if (r.tkS) _eb.set(r.pitch, -(r.tk||0), r.roll, 'YXZ'); else _eb.set(r.pitch, 0, r.roll-(r.tk||0), 'YXZ'); _qb.setFromEuler(_eb);   // R6 TEST flat spin vs barrel roll
+  // R7 TEST jump feel: generic air/landing detector + suspension spring (presentation only, every car)
+  const cf = r.cf || (r.cf = newCarFeel()); if (r.jump) cf.aj = 1;
+  const fev = stepCarFeel(cf, r.h, H0, dt, false), inAir = !!r.jump || !!cf.air;
+  if (fev) carFeelEvent(r, fev);
+  if (!r.jump && !cf.air) cf.aj = 0;
+  const pitchT = inAir ? airPitch(cf.vz, sp) : ((r.autopilot ? 0 : -r.acc * 0.0022) + r.vh * 0.02) * (car ? 0.6 : 1);   // in the air the nose follows the arc
+  r.roll = lerp(r.roll, rollT, damp(8, dt)); r.pitch = lerp(r.pitch, pitchT, damp(inAir ? 5 : 8, dt));
+  const sq = cf.sq.x, pq = r.pitch + sq * FEEL.SQ_PITCH;
+  if (r.tkS) _eb.set(pq, -(r.tk||0), r.roll, 'YXZ'); else _eb.set(pq, 0, r.roll-(r.tk||0), 'YXZ'); _qb.setFromEuler(_eb);   // R6 TEST flat spin vs barrel roll
   sh.root.quaternion.copy(_qa).multiply(_qb);
-  sh.body.position.y = Math.sin(gameTime * 5.3 + r.phase) * (car ? 0.008 : 0.035);
+  sh.body.position.y = Math.sin(gameTime * 5.3 + r.phase) * (car ? 0.008 : 0.035) - sq;   // R7: body squats toward the wheels
   const st = r.steer, brk = (r === player && keys.down) ? 1 : 0;
   r.flapK = lerp(r.flapK, st, damp(10, dt));
   const S = sh.surf || {};
@@ -2072,11 +2203,12 @@ function updateVisual(r, dt) {
     for (const w of sh.wheels) {
       w.spin.rotation.x = (w.spin.rotation.x + sgn * sp / w.rad * dt) % (Math.PI * 2);
       if (w.front) w.steer.rotation.y = -r.flapK * 0.42;
-      w.steer.position.y = w.base + sus;
+      w.steer.position.y = w.base + sus + sq / sh.scale;   // R7: wheels stay on the road while the body squats
     }
   }
   sh.ug.material.opacity = 0.75 + Math.sin(gameTime * 9 + r.phase) * 0.08;
   sh.root.updateMatrixWorld();
+  if (sh.shadow) placeShadow(r, sh);   // R7: shadow on the road under the car, not glued to the body
   const tw = 0.06 + Math.min(1, sp / 90) * 0.06;
   if (sh.tails && sh.tails.length >= 2) { sh.tails[0].getWorldPosition(_tp); updateTrail(r.trails[0], _tp, tw * 0.7); sh.tails[1].getWorldPosition(_tp); updateTrail(r.trails[1], _tp, tw * 0.7); }
   const em = sh.emitters;
@@ -2482,6 +2614,9 @@ function update(dt, dt0) {
   nitroAmt = lerp(nitroAmt, nl, damp(nl > nitroAmt ? 5 : 2.2, dt)); nitroGlow *= Math.exp(-dt * 2.5);
   if (state === 'race' && !player.crashed && player.drift && player.mtS > 0 && Math.random() < 0.7) { const c = MT_COL[player.mtS], w = player.world; spark(w.x, w.y + 0.25, w.z, R(-2, 2), R(0, 2.5), R(-2, 2), c, R(0.12, 0.3)); }
   passCue(dt);
+  updateRampMarkers(RAMP_MK, gameTime);   // R7
+  updateLandRing(dt); updateTrickPrompt(dt0);
+  if (AIRUI.pend) { const c = AIRUI.pend; AIRUI.pend = null; if (state === 'race') presentLanding(c); }   // after the sim's own LANDING BOOST / AIR copy
   // camera
   let s01c = 0;
   if (state === 'title') { flyTarget(dt, _cp, _cl, _cu); CC.pos.lerp(_cp, damp(3, dt)); CC.look.lerp(_cl, damp(3, dt)); CC.up.lerp(_cu, damp(2, dt)).normalize(); CC.roll = 0; }
@@ -2705,6 +2840,7 @@ $('fireWeapon').addEventListener('pointerdown',e=>{e.preventDefault();e.stopProp
 const TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || new URLSearchParams(location.search).has('touch');
 document.body.classList.toggle('touchmode', TOUCH);
 if (TOUCH) $('cineSkip').textContent = 'Skip';   // no Enter key on phones
+if (TOUCH && $('trickHelp')) $('trickHelp').textContent = 'AIR TRICK · OFF A RAMP, TAP BRAKE IN THE AIR · HOLD ‹ / › TO PICK THE ROLL';   // R7
 if (TOUCH) {
   const held = {}, presses = new Map();
   for (const b of document.querySelectorAll('#touch button')) {
@@ -2816,7 +2952,8 @@ const mpWsBase = () => MPC.ws;
 const mpSimEvents = {
   ...nitroEvents(() => player),
   weaponEvent:e=>sim.events.weaponEvent(e),
-  earn: (t, c) => earnPopup(t, c), cp: cpFlash, sfx: (name, ...a) => { if (typeof AU[name] === 'function') AU[name](...a); },
+  earn: (t, c) => { earnPopup(t, c); airEarn(t); }, cp: h => { cpFlash(h); airCp(h); }, sfx: (name, ...a) => { if (typeof AU[name] === 'function') AU[name](...a); },
+  racer: (kind, r, info) => airRacerEvent(kind, r, info),   // main-thread predictor only; the worker forwards earn/cp text
   shake: x => { CC.shake += x; }, kick: x => { CC.kick += x; },
   flash: (t, c) => { if (t !== 'VICTORY' && t !== 'FINISH') flash(t, c); },   // finishing is announced from the server state
   wallHit: (r, vn, s, Rw) => onWallHit(vn, s, Rw), crash: () => sim.events.crash(player), respawn: () => sim.events.respawn(player),
@@ -3034,7 +3171,7 @@ function mpShowResults() {
     for (const o of res.order) {
       const liv = o.kind === 'bot' ? RIVAL_LIV[o.name] : PAINTS[o.paint || 0], col = liv ? liv.neon : '#0ff';
       if (o.id === MP.net.you) myPos = o.dnf ? 'DNF' : 'P' + o.pos;
-      h += `<tr class="${o.id === MP.net.you ? 'me' : ''}"><td>P${o.pos}</td><td><span class="sw" style="background:${col};box-shadow:0 0 8px ${col}"></span>${escHtml(o.name)}${o.kind === 'bot' ? ' <small>BOT</small>' : ''}</td><td>${fmt(o.best)}</td><td>${o.dnf ? 'DNF' : fmt(o.time)}</td></tr>`;
+      h += `<tr class="${o.id === MP.net.you ? 'me' : ''}"><td>P${o.pos}</td><td><span class="sw" style="background:${col};box-shadow:0 0 8px ${col}"></span>${escHtml(o.name)}${o.kind === 'bot' ? ' <small>BOT</small>' : ''}</td><td>${fmt(o.best)}${o.assisted ? ' <small title="Catch-up assist was active: assisted laps are not records">ASSIST</small>' : ''}</td><td>${o.dnf ? 'DNF' : fmt(o.time)}</td></tr>`;
     }
   } else {
     const ranks = sim.ranks(); myPos = 'P' + (ranks.indexOf(player) + 1);
@@ -3090,6 +3227,16 @@ if (DEBUG) {
       nitro: player ? { tier: player.nT, perfect: !!player.nPf, power: powerTier(player), landBurst: +(player.lbT || 0).toFixed(2), driftStage: player.mtS, miniTurbo: +(player.mtT || 0).toFixed(2), towHold: +(player.towH || 0).toFixed(2), level: +nitroAmt.toFixed(2), glow: +nitroGlow.toFixed(2) } : null,
       camDist: +(CC.dist || 0).toFixed(2), camH: +CC.h.toFixed(2), lines: { amt: +LINES.amt.toFixed(3), clear: LINES.clear, wake: +LINES.wake.toFixed(3) }, exposure: +renderer.toneMappingExposure.toFixed(3), dressing: SPEED_DRESS && SPEED_DRESS.userData.speedDressing }; },
     get boost() { return player ? { meter: +player.meter.toFixed(3), active: !!player.boost, qaInfinite: !!player.qaBoost, exhaustParticlesLive: exLive } : null; },
+    get airFeel() {   // R7 TEST jump feel probes (dev/test builds only)
+      const p = player, sh = p && p.ship, el = $('trick'), S = sh && sh.shadow, gp = new V3();
+      if (S) S.getWorldPosition(gp);
+      const ground = p ? p.world.clone().addScaledVector(p.Uw, -(p.h - 0.03)) : null;
+      return { prompt: el ? { cls: el.className, key: el.querySelector('.tkKey')?.textContent || '', title: el.querySelector('.tkTitle')?.textContent || '', sub: el.querySelector('small')?.textContent || '' } : null,
+        msg: $('msg').textContent, cp: $('cp').textContent, h: p ? +p.h.toFixed(3) : 0, jump: p ? p.jump | 0 : 0, tk: p ? +(p.tk || 0).toFixed(3) : 0, tkN: p ? p.tkN | 0 : 0,
+        shadow: S ? { visible: S.visible, toGround: ground ? +gp.distanceTo(ground).toFixed(3) : null, toCar: +gp.distanceTo(p.world).toFixed(3), opacity: +S.material.opacity.toFixed(3) } : null,
+        sq: p && p.cf ? +p.cf.sq.x.toFixed(4) : 0, pitch: p ? +(p.pitch || 0).toFixed(4) : 0, cam: { x: +CAMF.x.toFixed(3), settling: CAMF.settling, below: p ? +(p.h - CAMF.x).toFixed(3) : 0 },
+        ramps: RAMP_MK && RAMP_MK.userData.rampMarkers, hinted: AIRUI.hinted, ring: AIRUI.ring ? +AIRUI.ring.material.opacity.toFixed(3) : 0 };
+    },
     get state() { return state; },
     get rearView(){return rearViewHeld;},get paused() { return paused; },
     get map() { return { key: MAPKEY, name: MAPDEF.name, lengthM: Math.round(MAIN.L), laps: LAPS, sectors: SECTORS.map(s => s.name), record: isFinite(recordLap) ? recordLap : null, worldMeshes: WORLD.children.length, lastSwitch: lastDispose }; },

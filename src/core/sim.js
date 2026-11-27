@@ -70,6 +70,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     ghost: false,   // true in multiplayer rooms: no car-to-car contact (see collideRacers)
     pickupSeed:seed|0,
     catchupStyle:'strong',catchup: false, // R2: solo-only catch-up assist (catchup.js); the page opts in, rooms never do
+    roomCatchup: false, // R7: humans-only catch-up in multiplayer rooms; set by the room server, imported by the predictor
     hazards: false, // M8: static obstacles + shield/self-boost pads (room server and the page turn this on)
     obstacles: [], pads: [], ramps:[], weapons: false, predictOnly: false, weaponSlice: 3, weaponBoxes: [], weaponState: newWeaponState(), stepIndex: 0,
     racers: [], drones: [], player: null, finishOrder: [],
@@ -160,6 +161,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     r.autopilot = r.isAI; r.vf = 0; r.vl = 0; r.acc = 0; r.yawV = 0; r.steer = 0; r.draftT = 0; r.tow = 0; r.slingT = 0; r.crashed = 0; r.droneT = 0;
     r.sector = MAIN.sec[Math.round(r.s / MAIN.ds) % MAIN.N]; r.takeShort = false; r.air = false; r.airT = 0; r.aiBoostT = 0;
     r.lapIntegrity = { teleport: false, autopilot: false, debug: false, assist: false }; r.catchMul = 1;r.padTouch={};r.recoveryBoostAt=0;
+    if (r.cuQ) { r.cuQ = []; r.cuT = 1; }   // R7 room schedule (only present in rooms)
     r.shieldT = 0; r.surgeT = 0; r.powCD = 0; r.obT = 0; r.passT = 0;
     cancelJump(r);r.jAw={};r.jRamp=-1;r.tkP=0;resetNitro(r);r.nPrev=0;r.paceMul=1;
     resetWeaponRacer(r);
@@ -759,7 +761,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     combat.begin(h);
     const racing = sim.phase === 'race' || sim.phase === 'finished';
     if (racing) {
-      updateCatchup(sim);
+      updateCatchup(sim, null, h);
       for (const r of sim.racers) { if (r.crashed > 0) continue; r.autopilot ? stepAI(r, h) : stepPlayer(r, h); }
       if (sim.hazards) hazardTimers(h);
       for (const r of sim.racers) if (!r.crashed) nitroTimers(r, h);
@@ -823,7 +825,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
   };
   const encObj = (o) => { const out = {}; for (const k in o) if (!SKIP.has(k) && typeof o[k] !== 'function') out[k] = enc(o[k]); return out; };
   function snapshot() {
-    return { v: 2, laps:LAPS,pickupSeed:sim.pickupSeed, catchup:!!sim.catchup,catchupStyle:sim.catchupStyle, weapons: !!sim.weapons, weaponSlice: sim.weaponSlice, weaponState: enc(sim.weaponState), weaponPending: combat.snapshotPending(), stepIndex: sim.stepIndex, vr: td.vr || 0, map: td.key, mode: sim.mode, diff: sim.diff, ghost: !!sim.ghost, hazards: !!sim.hazards, pads: sim.pads.map(p => p.readyAt), time: sim.time, raceStart: sim.raceStart, phase: sim.phase, rng: rng.a,
+    return { v: 2, laps:LAPS,pickupSeed:sim.pickupSeed, catchup:!!sim.catchup,catchupStyle:sim.catchupStyle,roomCatchup:!!sim.roomCatchup, weapons: !!sim.weapons, weaponSlice: sim.weaponSlice, weaponState: enc(sim.weaponState), weaponPending: combat.snapshotPending(), stepIndex: sim.stepIndex, vr: td.vr || 0, map: td.key, mode: sim.mode, diff: sim.diff, ghost: !!sim.ghost, hazards: !!sim.hazards, pads: sim.pads.map(p => p.readyAt), time: sim.time, raceStart: sim.raceStart, phase: sim.phase, rng: rng.a,
       bestLap: enc(sim.bestLap), bestSplits: enc(sim.bestSplits), curSplits: enc(sim.curSplits), debugTouched: sim.debugTouched,
       focus: sim.player ? sim.player.id : null, finishOrder: sim.finishOrder.map(r => r.id),
       racers: sim.racers.map(encObj), drones: sim.drones.map(encObj) };
@@ -834,7 +836,7 @@ export function createSim({ seed = 4242, events = null } = {}) {
     if (!td || td.key !== sn.map || (td.vr||0)!==(sn.vr||0)) setTrack(sn.map,sn.vr||0);
     if(sim.pickupSeed!==((sn.pickupSeed??seed)|0))setPickupSeed(sn.pickupSeed??seed);
     setRaceLaps(sn.laps);sim.weapons = !!sn.weapons; sim.weaponSlice = sn.weaponSlice || 1; sim.weaponState = dec(sn.weaponState || newWeaponState()); sim.stepIndex = sn.stepIndex || 0; combat.restorePending(sn.weaponPending);
-    setMode(sn.mode); sim.diff = sn.diff; sim.ghost = !!sn.ghost; sim.catchup=!!sn.catchup;sim.catchupStyle=sn.catchupStyle==='standard'?'standard':'strong';sim.hazards = !!sn.hazards;
+    setMode(sn.mode); sim.diff = sn.diff; sim.ghost = !!sn.ghost; sim.catchup=!!sn.catchup;sim.roomCatchup=!!sn.roomCatchup;sim.catchupStyle=sn.catchupStyle==='standard'?'standard':'strong';sim.hazards = !!sn.hazards;
     if (Array.isArray(sn.pads)) sn.pads.forEach((t, k) => { if (sim.pads[k]) sim.pads[k].readyAt = t; }); sim.time = sn.time; sim.raceStart = sn.raceStart; sim.phase = sn.phase; rng.a = sn.rng;
     sim.bestLap = dec(sn.bestLap); sim.bestSplits = dec(sn.bestSplits); sim.curSplits = dec(sn.curSplits); sim.debugTouched = sn.debugTouched;
     const old = new Map(sim.racers.map(r => [r.id, r]));

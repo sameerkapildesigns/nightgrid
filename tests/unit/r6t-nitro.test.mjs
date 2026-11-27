@@ -173,7 +173,7 @@ test('prediction parity across tier re-fires, perfect, drift stages and a landin
 });
 
 test('protocol 5: nx packs tier / perfect / burst / drift stage / flat spin / slip hold at index 18, earlier indices unchanged', () => {
-  assert.equal(PROTOCOL, 5); assert.equal(COMPACT_FIELDS[17], 'tk'); assert.equal(COMPACT_FIELDS[18], 'nx'); assert.equal(COMPACT_FIELDS.length, 19);
+  assert.equal(PROTOCOL, 6); assert.equal(COMPACT_FIELDS[17], 'tk'); assert.equal(COMPACT_FIELDS[18], 'nx'); assert.equal(COMPACT_FIELDS.length, 19);
   const s = solo('casino'), p = s.player; Object.assign(p, { nT: 3, nPf: 1, lbT: 0.4, mtS: 2, tkS: 1, towH: 1 });
   const row = compactRacer(p, null), u = unpackNitro(row[18]);
   assert.deepEqual(u, { tier: 3, perfect: true, landBurst: true, driftStage: 2, flatSpin: true, slipHold: true });

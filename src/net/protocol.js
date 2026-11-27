@@ -10,7 +10,9 @@ import { packNitro } from '../core/nitro.js';
 // 5 (R6 TEST): appends 'nx' (packed nitro tier / perfect / landing burst / drift stage / flat spin / slip hold, see
 // core/nitro.js packNitro) after 'tk'. Earlier compact-row indices are unchanged. Physics also changed, so a
 // protocol-4 client and a protocol-5 Worker must refuse each other (hello check) rather than mispredict.
-export const PROTOCOL = 5;
+// 6 (R7 TEST): race snap.roomCatchup; the owner's racer state ('me') carries the catch-up schedule
+// (cuQ [[step, target]...], cuT, cuUsed); result rows add lv (per-lap record validity) and assisted.
+export const PROTOCOL = 6;
 export const NET_HZ = 20, SIM_HZ = 120, STEPS_PER_TICK = SIM_HZ / NET_HZ;
 export const MAX_MSG_BYTES = 1024;          // client -> server text frame cap
 export const MAX_FRAMES_PER_MSG = 24;       // 200 ms of input per message at most

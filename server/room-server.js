@@ -25,6 +25,7 @@ export const ROOM_DEFAULTS = {
   weaponsAllowed: false, weaponSlice: 2,
   countdownMs: 4500,          // lobby Start -> lights out (includes track/car preload on clients)
   resultsHoldMs: 20000,       // results shown, then the room returns to the lobby (host can return earlier)
+  roomCatchup: true,          // R7: catch-up for trailing HUMANS (src/core/catchup.js ROOM_CATCHUP); bots keep their own pacing
   finishGraceMs: 30000,       // after the first human finishes, others get 30 s
   maxRaceMs: 8 * 60e3,        // hard cap on one race
   emptyCloseMs: 60e3,         // no connected human for 60 s -> room closes
@@ -156,7 +157,7 @@ export class RoomServer {
   // ---------------- race lifecycle ----------------
   beginCountdown() {
     const R = this.room, sim = this.sim = createSim({ seed: R.seed });
-    sim.setMode(R.mode); sim.setTrack(R.map,R.vr||0); sim.diff = 'normal'; sim.ghost = true;   // multiplayer: no car-to-car contact (sim.js collideRacers)
+    sim.setMode(R.mode); sim.setTrack(R.map,R.vr||0); sim.diff = 'normal'; sim.ghost = true; sim.roomCatchup = !!this.cfg.roomCatchup;   // multiplayer: no car-to-car contact (sim.js collideRacers)
     sim.weapons = !!R.weapons && !!this.cfg.weaponsAllowed; sim.weaponSlice = this.cfg.weaponSlice;
     sim.hazards = true;   // M8: obstacles + server-owned shield/self-boost pads (src/core/hazards.js)
     sim.addSeats(R.seats.map(s => ({ id: s.id, kind: s.kind, name: s.name, pers: s.pers, carMods: CARS[s.car] ? CARS[s.car].mods : null })), null);
@@ -223,7 +224,7 @@ export class RoomServer {
     const order = sim.ranks().map((r, k) => {
       const seat = R.seats.find(s => s.id === r.id) || {};
       const dnf = !!r.dnf || !r.finished;
-      return { pos: k + 1, id: r.id, name: r.name, kind: r.isAI ? 'bot' : 'human', car: seat.car, paint: seat.paint || 0, finished: !dnf, time: dnf ? null : +r.finishTime.toFixed(3), best: r.lapTimes.length ? +Math.min(...r.lapTimes).toFixed(3) : null, laps: r.lapTimes.map(x => +x.toFixed(3)), dnf };
+      return { pos: k + 1, id: r.id, name: r.name, kind: r.isAI ? 'bot' : 'human', car: seat.car, paint: seat.paint || 0, finished: !dnf, time: dnf ? null : +r.finishTime.toFixed(3), best: r.lapTimes.length ? +Math.min(...r.lapTimes).toFixed(3) : null, laps: r.lapTimes.map(x => +x.toFixed(3)), lv: r.lapValid.map(v => v ? 1 : 0), assisted: !!r.cuUsed, dnf };   // R7: lv = per-lap record validity (0 = assisted/autopilot/...); assisted = catch-up was ever active
     });
     this.results = { order, map: R.map, mode: R.mode, seed: R.seed, steps: this.step };
     Room.toResults(R, null);

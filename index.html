@@ -54,6 +54,7 @@
   </div>
   <div id="secflash"></div>
   <div id="center"><div id="count"></div><div id="msg"></div><div id="cp"></div></div>
+  <div id="trick" class="hide" role="status" aria-live="off"></div>
   <div id="ww">WRONG WAY</div>
   <div id="credits">Cars: Collect Cars by drcollect · Ship: Wipeout spaceship by colorsin · CC BY 4.0</div>
 </div>
@@ -99,7 +100,7 @@
     <button id="tiltRecenter" class="chip" type="button" style="margin-top:8px;min-height:44px">Recenter tilt</button> <span id="tiltMsg" role="status" style="font-size:12px;color:rgba(232,246,255,.7)"></span></div>
     <p id="setNote" style="margin-top:10px;color:rgba(232,246,255,.55);font-size:12px"></p></div>
   <div id="ctrlPanel" class="sheet hide" role="dialog" aria-label="Controls"><div class="sh">Controls <button class="chip" data-close>Close</button></div>
-    <dl class="ctl"><dt>W / ↑</dt><dd>Thrust</dd><dt>S / ↓</dt><dd>Brake (steering while braking still brakes)</dd><dt>X</dt><dd>Drift · hold + steer</dd><dt>Air roll</dt><dd>In a jump, hold X + steer. Touch: Brake + steer. Rolls start only with room to land.</dd><dt>A D / ← →</dt><dd>Steer</dd><dt>Shift / Space</dt><dd>Boost (earn it: drift, near-miss, clean jumps, slipstream)</dd><dt>R</dt><dd>Reset to track</dd><dt>P / Esc</dt><dd>Pause</dd><dt>M</dt><dd>Music</dd><dt>Garage</dt><dd>← → vehicle · drag to rotate · Enter to race</dd></dl></div>
+    <dl class="ctl"><dt>W / ↑</dt><dd>Thrust</dd><dt>S / ↓</dt><dd>Brake (steering while braking still brakes)</dd><dt>X</dt><dd>Drift · hold + steer</dd><dt>Air trick</dt><dd>Hit a ramp (gold chevrons, runway lights, JUMP gate) fast, then <b>tap X in the air</b>. Hold ← or → while you tap = barrel roll that way; no steer = flat spin. Touch: tap Brake in the air. Costs 10% boost; finish it before touchdown and land straight for +18% (double +30%) and a landing burst, once per ramp per lap. Short hops have no room for a trick.</dd><dt>A D / ← →</dt><dd>Steer</dd><dt>Shift / Space</dt><dd>Boost (earn it: drift, near-miss, clean jumps, slipstream)</dd><dt>R</dt><dd>Reset to track</dd><dt>P / Esc</dt><dd>Pause</dd><dt>M</dt><dd>Music</dd><dt>Garage</dt><dd>← → vehicle · drag to rotate · Enter to race</dd></dl></div>
 </div>
 <div id="qa" class="hide">
   <div class="lbl">VISUAL QA · DIAGNOSTICS</div>
@@ -117,6 +118,7 @@
     <div class="kicker">SYSTEM HOLD</div>
     <div id="pauseHeading" class="logo" data-t="PAUSED" style="font-size:72px">PAUSED</div>
     <div class="small">P TO RESUME · ENTER TO RESTART</div>
+    <div id="trickHelp" class="small">AIR TRICK · OFF A RAMP, TAP X IN THE AIR · HOLD ← / → TO PICK THE ROLL</div>
     <div id="pauseNote" class="small" role="status"></div>
     <button id="resumeBtn" class="btn" type="button">RESUME</button>
     <div class="menuActions"><button id="menuRestart" type="button">Restart</button><button id="menuSettings" type="button">Settings</button><button id="menuLeave" type="button">Garage</button></div>

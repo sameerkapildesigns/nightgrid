@@ -6,7 +6,7 @@ import { createSim } from '../../src/core/sim.js';
 import { SIM_DT } from '../../src/core/clock.js';
 import { MAP_KEYS } from '../../src/core/maps.js';
 import { Predictor, Interpolator, ClockSync } from '../../src/net/netcode.js';
-import { encodeFrame, decodeFrame, compactRacer } from '../../src/net/protocol.js';
+import { encodeFrame, decodeFrame, compactRacer, PROTOCOL } from '../../src/net/protocol.js';
 const J = x => JSON.stringify(x);
 const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
 const JC = x => JSON.stringify(canon(x));
